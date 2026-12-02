@@ -10,8 +10,25 @@ import {
 } from './database/accounts.js';
 import { database } from './database/client.js';
 import { handleDynamicWebhook } from './webhooks/dynamic.js';
+import {
+  beginBuy,
+  beginSell,
+  ConversionError,
+  getConversionStatus,
+  getPublicConversionConfig
+} from './conversions/service.js';
 
 const app = new Hono();
+
+function isRequestBody(
+  value: unknown
+): value is Record<string, unknown> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value)
+  );
+}
 
 const allowedOrigins = (process.env.CORS_ORIGINS ?? '')
   .split(',')
@@ -72,7 +89,9 @@ app.get('/api/config', (context) => {
     conversion: {
       idrPerUsdc:
         INDORAXX_CONFIG.conversion.idrPerUsdc,
-      feeRate: INDORAXX_CONFIG.conversion.feeRate
+      feeRate: INDORAXX_CONFIG.conversion.feeRate,
+      treasuryWalletAddress:
+        getPublicConversionConfig().treasuryWalletAddress
     }
   });
 });
@@ -224,6 +243,146 @@ app.post('/api/auth/synchronize', async (context) => {
         : 401;
 
     return context.json({ error: message }, status);
+  }
+});
+
+app.post('/api/conversions/sell', async (context) => {
+  let identity;
+
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json(
+      { error: 'Authentication required' },
+      401
+    );
+  }
+
+  try {
+    const body: unknown = await context.req
+      .json()
+      .catch(() => null);
+
+    if (!isRequestBody(body)) {
+      return context.json({ error: 'Invalid JSON body' }, 400);
+    }
+
+    const conversion = await beginSell(
+      identity.dynamicUserId,
+      body.transactionHash
+    );
+
+    return context.json(
+      { conversion },
+      conversion.status === 'PENDING' ? 202 : 200
+    );
+  } catch (error) {
+    if (error instanceof ConversionError) {
+      return context.json(
+        { error: error.message },
+        error.statusCode
+      );
+    }
+
+    console.error('[indoraxx-api] sell conversion failed', error);
+    return context.json(
+      { error: 'Sell conversion could not be processed' },
+      500
+    );
+  }
+});
+
+app.post('/api/conversions/buy', async (context) => {
+  let identity;
+
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json(
+      { error: 'Authentication required' },
+      401
+    );
+  }
+
+  try {
+    const body: unknown = await context.req
+      .json()
+      .catch(() => null);
+
+    if (!isRequestBody(body)) {
+      return context.json({ error: 'Invalid JSON body' }, 400);
+    }
+
+    const conversion = await beginBuy(
+      identity.dynamicUserId,
+      body.idrAmount,
+      context.req.header('Idempotency-Key')
+    );
+
+    return context.json(
+      { conversion },
+      conversion.status === 'PROCESSING' ? 202 : 200
+    );
+  } catch (error) {
+    if (error instanceof ConversionError) {
+      return context.json(
+        { error: error.message },
+        error.statusCode
+      );
+    }
+
+    console.error('[indoraxx-api] buy conversion failed', error);
+    return context.json(
+      { error: 'Buy conversion could not be processed' },
+      500
+    );
+  }
+});
+
+app.get('/api/conversions/:conversionId', async (context) => {
+  let identity;
+
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json(
+      { error: 'Authentication required' },
+      401
+    );
+  }
+
+  try {
+    const conversion = await getConversionStatus(
+      identity.dynamicUserId,
+      context.req.param('conversionId')
+    );
+
+    return context.json(
+      { conversion },
+      conversion.status === 'PENDING' ||
+        conversion.status === 'PROCESSING'
+        ? 202
+        : 200
+    );
+  } catch (error) {
+    if (error instanceof ConversionError) {
+      return context.json(
+        { error: error.message },
+        error.statusCode
+      );
+    }
+
+    console.error('[indoraxx-api] conversion status failed', error);
+    return context.json(
+      { error: 'Conversion status could not be read' },
+      500
+    );
   }
 });
 

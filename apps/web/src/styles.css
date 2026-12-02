@@ -426,6 +426,19 @@ input:focus-visible {
   font-weight: 600;
 }
 
+.available-balance {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.available-balance strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
 .amount-input {
   min-height: 60px;
   border: 1px solid var(--border);
@@ -536,6 +549,64 @@ input:focus-visible {
 
 .status-message {
   color: var(--muted);
+}
+
+.demo-notice {
+  margin: 0 0 20px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: #f7f9fc;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.funds-balances {
+  margin: 0 0 24px;
+  padding: 14px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  background: #f7f9fc;
+}
+
+.funds-balances dt,
+.mock-transaction span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.funds-balances dd {
+  margin: 5px 0 0;
+  color: var(--text);
+  font-weight: 700;
+}
+
+.mock-history {
+  margin-top: 26px;
+}
+
+.mock-history h2 {
+  margin: 0 0 12px;
+  color: var(--text);
+  font-size: 16px;
+}
+
+.mock-transaction {
+  padding: 13px 0;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.mock-transaction div {
+  display: grid;
+  gap: 4px;
+}
+
+.mock-transaction div:last-child {
+  text-align: right;
 }
 
 .sidebar-overlay {

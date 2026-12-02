@@ -9,8 +9,9 @@ provides a web app, API, and worker workspace.
 - IDR balances are fixture balances stored in PostgreSQL; they are not real
   money.
 - USDC and ETH wallet balances are read from Optimism Sepolia.
-- The Funds page currently displays an indicative conversion quote, but
-  conversion is disabled and no funds are transferred.
+- The Funds page offers a browser-only conversion simulation with demo
+  balances. It does not call the API or move funds; live conversion is not
+  enabled.
 - The worker currently validates its configuration and reports a heartbeat;
   it does not process conversions.
 

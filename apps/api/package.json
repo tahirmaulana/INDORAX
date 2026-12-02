@@ -6,11 +6,12 @@
   "scripts": {
     "dev": "node --env-file=../../.env --watch --import tsx src/index.ts",
     "build": "tsc -p tsconfig.json",
-    "test": "node --import tsx --test src/webhooks/dynamic.test.ts",
+    "test": "node --import tsx --test src/webhooks/dynamic.test.ts src/conversions/amounts.test.ts",
     "start": "node --env-file-if-exists=../../.env dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@dynamic-labs-wallet/node-evm": "^1.1.88",
     "@hono/node-server": "^2.1.11",
     "@indoraxx/shared": "0.1.0",
     "hono": "^4.13.23",

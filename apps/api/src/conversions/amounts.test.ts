@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  idrToUsdcAtomic,
+  parseIdrAmount,
+  usdcAtomicToIdr
+} from './amounts.js';
+
+test('parses positive whole-number IDR amounts exactly', () => {
+  assert.equal(parseIdrAmount('18000'), 18_000n);
+  assert.equal(parseIdrAmount('9007199254740993'), 9_007_199_254_740_993n);
+});
+
+test('rejects invalid and out-of-range IDR amounts', () => {
+  for (const value of ['', '0', '-1', '1.5', '01', 18000, null]) {
+    assert.throws(() => parseIdrAmount(value));
+  }
+
+  assert.throws(() =>
+    parseIdrAmount('9223372036854775808')
+  );
+});
+
+test('converts between IDR and USDC atomic units without floating point', () => {
+  assert.equal(idrToUsdcAtomic(18_000n), 1_000_000n);
+  assert.equal(idrToUsdcAtomic(50_000n), 2_777_777n);
+  assert.equal(usdcAtomicToIdr(1_000_000n), 18_000n);
+  assert.equal(usdcAtomicToIdr(1_000_001n), 18_000n);
+});

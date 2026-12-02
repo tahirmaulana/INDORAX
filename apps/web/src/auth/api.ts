@@ -34,6 +34,38 @@ export interface OnchainBalances {
   blockNumber: string;
 }
 
+export interface ApiConfig {
+  network: {
+    name: string;
+    chainId: number;
+  };
+  token: {
+    symbol: string;
+    contractAddress: string;
+    decimals: number;
+  };
+  conversion: {
+    idrPerUsdc: number;
+    feeRate: number;
+    treasuryWalletAddress: string | null;
+  };
+}
+
+export interface ConversionRecord {
+  id: string;
+  direction: 'IDR_TO_USDC' | 'USDC_TO_IDR';
+  idrAmount: string | null;
+  usdcAmountAtomic: string | null;
+  rateSnapshot: string;
+  status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+  sourceTransactionHash: string | null;
+  payoutTransactionHash: string | null;
+  failureReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+}
+
 async function authenticatedRequest<T>(
   path: string,
   init?: RequestInit
@@ -69,6 +101,21 @@ async function authenticatedRequest<T>(
   return body as T;
 }
 
+export async function fetchApiConfig(): Promise<ApiConfig> {
+  const response = await fetch(`${apiUrl}/api/config`);
+  const body = (await response.json().catch(() => ({}))) as {
+    error?: string;
+  };
+
+  if (!response.ok) {
+    throw new Error(
+      body.error ?? `Request failed (${response.status})`
+    );
+  }
+
+  return body as ApiConfig;
+}
+
 export async function fetchAuthenticatedAccount():
 Promise<AuthenticatedAccount> {
   const body = await authenticatedRequest<{
@@ -98,4 +145,44 @@ Promise<OnchainBalances> {
   }>('/api/wallet/onchain');
 
   return body.balances;
+}
+
+export async function submitSellConversion(
+  transactionHash: string
+): Promise<ConversionRecord> {
+  const body = await authenticatedRequest<{
+    conversion: ConversionRecord;
+  }>('/api/conversions/sell', {
+    method: 'POST',
+    body: JSON.stringify({ transactionHash })
+  });
+
+  return body.conversion;
+}
+
+export async function submitBuyConversion(
+  idrAmount: string,
+  idempotencyKey: string
+): Promise<ConversionRecord> {
+  const body = await authenticatedRequest<{
+    conversion: ConversionRecord;
+  }>('/api/conversions/buy', {
+    method: 'POST',
+    headers: {
+      'Idempotency-Key': idempotencyKey
+    },
+    body: JSON.stringify({ idrAmount })
+  });
+
+  return body.conversion;
+}
+
+export async function fetchConversionStatus(
+  conversionId: string
+): Promise<ConversionRecord> {
+  const body = await authenticatedRequest<{
+    conversion: ConversionRecord;
+  }>(`/api/conversions/${encodeURIComponent(conversionId)}`);
+
+  return body.conversion;
 }
