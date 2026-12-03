@@ -2,6 +2,10 @@
 
 INDORAX adalah dummy bursa testnet untuk mock-ledger IDR dan USDC di jaringan Optimism Sepolia. Proyek ini menggunakan Dynamic untuk autentikasi embedded-wallet dengan Google OAuth.
 
+## Preview
+
+https://indorax-tahir.fly.dev/funds
+
 ## Status
 
 - Saldo IDR adalah saldo mock database yang disimpan di PostgreSQL.
