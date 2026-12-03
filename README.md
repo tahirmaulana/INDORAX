@@ -23,6 +23,15 @@ dan webhook Dynamic.
 - PostgreSQL database
 - Optimism Sepolia RPC endpoint
 
+## CI dan deployment Railway
+
+GitHub Actions menjalankan tes, typecheck, dan build pada setiap pull request
+serta push ke `main`. Untuk deployment otomatis dari GitHub, hubungkan service
+`indorax-api` di Railway ke repository `tahirmaulana/INDORAX`, pilih branch
+`main`, dan biarkan root directory di root repository. [`railway.json`](./railway.json)
+mengarahkan build ke Dockerfile API. Aktifkan **Wait for CI** di pengaturan
+service Railway agar deployment menunggu workflow CI berhasil.
+
 ## Persiapan lokal
 
 Dari root repositori:
