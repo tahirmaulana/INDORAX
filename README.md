@@ -38,12 +38,12 @@ Webapp dibangun dari root repository menggunakan
 [`apps/web/Dockerfile`](apps/web/Dockerfile) dan konfigurasi
 [`fly.toml`](./fly.toml). App Fly.io menggunakan nama `indorax-tahir`; API tetap
 berjalan di Railway. GitHub Actions workflow
-[`fly-deploy.yml`](.github/workflows/fly-deploy.yml) dapat dijalankan manual
-dari tab **Actions** setelah repository secret `FLY_API_TOKEN` ditambahkan.
-Buat token khusus app dengan `flyctl tokens create deploy --app indorax-tahir`
-dan simpan seluruh token sebagai secret tersebut. Build arguments `VITE_*` di
-`fly.toml` adalah konfigurasi publik frontend, bukan tempat untuk menyimpan
-secret.
+[`fly-deploy.yml`](.github/workflows/fly-deploy.yml) deploy setelah CI berhasil
+untuk push ke `main`, dan juga dapat dijalankan manual dari tab **Actions**.
+Workflow memerlukan repository secret `FLY_API_TOKEN`; buat token khusus app
+dengan `flyctl tokens create deploy --app indorax-tahir` lalu simpan sebagai
+secret tersebut. Build arguments `VITE_*` di `fly.toml` adalah konfigurasi
+publik frontend, bukan tempat untuk menyimpan secret.
 
 Origin `https://indorax-tahir.fly.dev` harus tercantum di `CORS_ORIGINS` pada
 service API Railway agar browser dapat mengakses API.
