@@ -27,6 +27,7 @@ import {
   parseIdrAmount,
   usdcAtomicToIdr
 } from './amounts.js';
+import { resolveTreasuryAddress } from './treasury.js';
 
 const transferEvent = parseAbiItem(
   'event Transfer(address indexed from, address indexed to, uint256 value)'
@@ -135,29 +136,70 @@ function isRecord(
   );
 }
 
-function getTreasuryAddress(): Address {
-  const configured = process.env.TREASURY_WALLET_ADDRESS?.trim();
+async function getTreasuryAddress(): Promise<Address> {
+  const ownerDynamicUserId =
+    process.env.OWNER_DYNAMIC_USER_ID?.trim();
 
-  if (!configured || !isAddress(configured)) {
+  if (!ownerDynamicUserId) {
     throw new ConversionError(
       'Treasury wallet is not configured',
       503
     );
   }
 
-  return getAddress(configured);
+  const ownerResult = await database.query<{
+    embedded_wallet_address: string;
+  }>(
+    `
+      SELECT embedded_wallet_address
+      FROM accounts
+      WHERE dynamic_user_id = $1
+        AND role = 'OWNER'
+    `,
+    [ownerDynamicUserId]
+  );
+  const treasuryAddress = resolveTreasuryAddress(
+    process.env.TREASURY_WALLET_ADDRESS,
+    ownerResult.rows[0]?.embedded_wallet_address
+  );
+
+  if (!treasuryAddress) {
+    throw new ConversionError(
+      'Treasury wallet is not configured for the canonical owner',
+      503
+    );
+  }
+
+  return treasuryAddress;
 }
 
-export function getPublicConversionConfig(): {
+export async function getPublicConversionConfig(): Promise<{
   treasuryWalletAddress: string | null;
-} {
-  const configured = process.env.TREASURY_WALLET_ADDRESS?.trim();
+}> {
+  const ownerDynamicUserId =
+    process.env.OWNER_DYNAMIC_USER_ID?.trim();
+
+  if (!ownerDynamicUserId) {
+    return { treasuryWalletAddress: null };
+  }
+
+  const ownerResult = await database.query<{
+    embedded_wallet_address: string;
+  }>(
+    `
+      SELECT embedded_wallet_address
+      FROM accounts
+      WHERE dynamic_user_id = $1
+        AND role = 'OWNER'
+    `,
+    [ownerDynamicUserId]
+  );
 
   return {
-    treasuryWalletAddress:
-      configured && isAddress(configured)
-        ? getAddress(configured)
-        : null
+    treasuryWalletAddress: resolveTreasuryAddress(
+      process.env.TREASURY_WALLET_ADDRESS,
+      ownerResult.rows[0]?.embedded_wallet_address
+    )
   };
 }
 
@@ -520,7 +562,7 @@ async function reconcileSell(
   const transfers = findMatchingTransfers(
     receipt,
     accountWalletAddress,
-    getTreasuryAddress()
+    await getTreasuryAddress()
   );
 
   if (transfers.length !== 1 || transfers[0] <= 0n) {
@@ -584,7 +626,7 @@ async function loadTreasuryDelegation(): Promise<{
   walletApiKey: string;
   keyShare: DelegatedKeyShare;
 }> {
-  const treasuryAddress = getTreasuryAddress();
+  const treasuryAddress = await getTreasuryAddress();
   const ownerDynamicUserId =
     process.env.OWNER_DYNAMIC_USER_ID?.trim();
 
@@ -1049,7 +1091,7 @@ async function reconcileBuy(
 
   const transfers = findMatchingTransfers(
     receipt,
-    getTreasuryAddress(),
+    await getTreasuryAddress(),
     accountWalletAddress
   );
   const expectedAmount = BigInt(

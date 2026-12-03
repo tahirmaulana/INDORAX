@@ -51,6 +51,16 @@ export interface ApiConfig {
   };
 }
 
+export interface TreasuryAutomationStatus {
+  configured: boolean;
+  walletId?: string;
+  walletAddress?: string;
+  chain?: string;
+  status: 'ACTIVE' | 'REVOKED' | null;
+  delegatedAt?: string;
+  revokedAt?: string | null;
+}
+
 export interface ConversionRecord {
   id: string;
   direction: 'IDR_TO_USDC' | 'USDC_TO_IDR';
@@ -123,6 +133,15 @@ Promise<AuthenticatedAccount> {
   }>('/api/auth/me');
 
   return body.account;
+}
+
+export async function fetchTreasuryAutomationStatus():
+Promise<TreasuryAutomationStatus> {
+  const body = await authenticatedRequest<{
+    automation: TreasuryAutomationStatus;
+  }>('/api/owner/treasury-automation');
+
+  return body.automation;
 }
 
 export async function synchronizeAuthenticatedAccount(

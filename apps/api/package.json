@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node --env-file=../../.env --watch --import tsx src/index.ts",
     "build": "tsc -p tsconfig.json",
-    "test": "node --import tsx --test src/webhooks/dynamic.test.ts src/conversions/amounts.test.ts",
+    "test": "node --import tsx --test src/webhooks/dynamic.test.ts src/conversions/amounts.test.ts src/conversions/treasury.test.ts src/delegation/types.test.ts",
     "start": "node --env-file-if-exists=../../.env dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

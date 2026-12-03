@@ -123,6 +123,15 @@ export function parseDynamicDelegationWebhook(
   const root = requireObject(payload, 'payload');
   const data = requireObject(root.data, 'data');
 
+  const dataUserId =
+    requireString(data, 'userId');
+
+  const rootUserId =
+    typeof root.userId === 'string' &&
+    root.userId.trim().length > 0
+      ? root.userId
+      : dataUserId;
+
   const base = {
     environmentId:
       requireString(root, 'environmentId'),
@@ -136,14 +145,10 @@ export function parseDynamicDelegationWebhook(
       requireString(root, 'messageId'),
     timestamp:
       requireString(root, 'timestamp'),
-    userId:
-      requireString(root, 'userId'),
+    userId: rootUserId,
     webhookId:
       requireString(root, 'webhookId')
   };
-
-  const dataUserId =
-    requireString(data, 'userId');
 
   if (base.userId !== dataUserId) {
     throw new Error(

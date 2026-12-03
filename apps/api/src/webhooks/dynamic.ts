@@ -17,6 +17,9 @@ import {
 import {
   parseDynamicDelegationWebhook
 } from '../delegation/types.js';
+import {
+  getPublicConversionConfig
+} from '../conversions/service.js';
 
 interface EncryptedHybridPayload {
   alg: string;
@@ -285,10 +288,9 @@ export async function handleDynamicWebhook(
       process.env.OWNER_DYNAMIC_USER_ID?.trim();
 
     const expectedTreasury =
-      process.env
-        .TREASURY_WALLET_ADDRESS
-        ?.trim()
-        .toLowerCase();
+      (await getPublicConversionConfig())
+        .treasuryWalletAddress
+        ?.toLowerCase();
 
     if (
       !expectedOwner ||

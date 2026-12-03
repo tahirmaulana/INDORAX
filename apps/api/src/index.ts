@@ -74,7 +74,9 @@ app.get('/api/health', async (context) => {
   });
 });
 
-app.get('/api/config', (context) => {
+app.get('/api/config', async (context) => {
+  const conversionConfig = await getPublicConversionConfig();
+
   return context.json({
     network: {
       name: INDORAXX_CONFIG.network.name,
@@ -91,7 +93,7 @@ app.get('/api/config', (context) => {
         INDORAXX_CONFIG.conversion.idrPerUsdc,
       feeRate: INDORAXX_CONFIG.conversion.feeRate,
       treasuryWalletAddress:
-        getPublicConversionConfig().treasuryWalletAddress
+        conversionConfig.treasuryWalletAddress
     }
   });
 });

@@ -1,6 +1,9 @@
 import { useState } from 'react';
 import { Navigate, NavLink, Route, Routes } from 'react-router-dom';
-import { useDynamicContext } from '@dynamic-labs/sdk-react-core';
+import {
+  DynamicWidget,
+  useDynamicContext
+} from '@dynamic-labs/sdk-react-core';
 import { AccountPage } from './pages/AccountPage';
 import { FundsPage } from './pages/FundsPage';
 import { WalletPage } from './pages/WalletPage';
@@ -19,6 +22,28 @@ export function App() {
     (primaryWallet?.address
       ? `${primaryWallet.address.slice(0, 6)}...${primaryWallet.address.slice(-4)}`
       : 'Account');
+
+  if (!user) {
+    return (
+      <main className="landing-page">
+        <section className="landing-card">
+          <img src={logoUrl} alt="INDORAX" className="landing-logo" />
+          <p className="landing-description">
+            Get Connected
+          </p>
+          <div className="landing-connect">
+            <DynamicWidget
+              innerButtonComponent={
+                <button type="button" className="landing-login-button">
+                  Log in
+                </button>
+              }
+            />
+          </div>
+        </section>
+      </main>
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -39,9 +64,6 @@ export function App() {
           <span>1 USDC = 18.000 IDR</span>
         </div>
 
-        <NavLink className="header-wallet-link" to="/wallet">
-          Wallet
-        </NavLink>
       </header>
 
       <aside className={sidebarOpen ? 'sidebar sidebar-open' : 'sidebar'}>

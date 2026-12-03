@@ -1,28 +1,40 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   DynamicWidget,
-  useDynamicContext
+  useDynamicContext,
+  useWalletDelegation
 } from '@dynamic-labs/sdk-react-core';
-import type { AuthenticatedAccount } from '../auth/api';
-import { fetchAuthenticatedAccount } from '../auth/api';
+import type {
+  SynchronizedProfile
+} from '../auth/api';
+import {
+  synchronizeAuthenticatedAccount
+} from '../auth/api';
 
 export function AccountPage() {
   const { user, primaryWallet, sdkHasLoaded, handleLogOut } =
     useDynamicContext();
+  const {
+    delegatedAccessEnabled,
+    getWalletsDelegatedStatus,
+    initDelegationProcess
+  } = useWalletDelegation();
 
-  const [account, setAccount] = useState<AuthenticatedAccount | null>(null);
+  const [account, setAccount] = useState<SynchronizedProfile | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
+  const delegationPromptStarted = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
 
-    if (!user) {
+    if (!user || !primaryWallet?.address) {
       setAccount(null);
       setApiError(null);
       return;
     }
 
-    void fetchAuthenticatedAccount()
+    setAccount(null);
+    void synchronizeAuthenticatedAccount(primaryWallet.address)
       .then((result) => {
         if (!cancelled) {
           setAccount(result);
@@ -40,7 +52,44 @@ export function AccountPage() {
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [primaryWallet?.address, user]);
+
+  useEffect(() => {
+    if (
+      !account ||
+      account.role !== 'OWNER' ||
+      !delegatedAccessEnabled ||
+      delegationPromptStarted.current
+    ) {
+      return;
+    }
+
+    const ownerWallet = getWalletsDelegatedStatus().find(
+      (wallet) =>
+        wallet.address.toLowerCase() ===
+        primaryWallet?.address.toLowerCase()
+    );
+
+    if (!ownerWallet || ownerWallet.status === 'delegated') {
+      return;
+    }
+
+    delegationPromptStarted.current = true;
+    void initDelegationProcess()
+      .catch((error: unknown) => {
+        delegationPromptStarted.current = false;
+        console.error(
+          'Owner delegation prompt failed',
+          error
+        );
+      });
+  }, [
+    account,
+    delegatedAccessEnabled,
+    getWalletsDelegatedStatus,
+    initDelegationProcess,
+    primaryWallet?.address
+  ]);
 
   if (!sdkHasLoaded) {
     return <p className="status-message">Loading account...</p>;
@@ -88,11 +137,11 @@ export function AccountPage() {
 
         <div className="detail-row">
           <span>Account role</span>
-          <strong>{account?.profile?.role ?? 'Synchronizing...'}</strong>
+          <strong>{account?.role ?? 'Synchronizing...'}</strong>
         </div>
 
         <div className="detail-row">
-          <span>Dynamic user ID</span>
+          <span>User ID</span>
           <code>
             {account?.dynamicUserId ??
               (apiError ? `Verification failed: ${apiError}` : 'Verifying...')}

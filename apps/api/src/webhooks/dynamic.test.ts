@@ -9,6 +9,8 @@ import { Hono } from 'hono';
 
 process.env.DATABASE_URL ??=
   'postgresql://test:test@127.0.0.1:5432/test';
+process.env.OP_SEPOLIA_RPC_URL ??=
+  'http://127.0.0.1:8545';
 
 const { handleDynamicWebhook } =
   await import('./dynamic.js');

@@ -91,11 +91,19 @@ async function lockOrCreateAccount(
       );
     }
 
+    const ownerDynamicUserId =
+      process.env.OWNER_DYNAMIC_USER_ID?.trim();
+    const role =
+      ownerDynamicUserId === identity.dynamicUserId
+        ? 'OWNER'
+        : existing.role;
+
     const updatedResult = await client.query<AccountRow>(
       `
         UPDATE accounts
         SET
           email = $2,
+          role = $3,
           updated_at = NOW()
         WHERE id = $1
         RETURNING
@@ -106,7 +114,7 @@ async function lockOrCreateAccount(
           embedded_wallet_address,
           created_at
       `,
-      [existing.id, identity.email]
+      [existing.id, identity.email, role]
     );
 
     return updatedResult.rows[0];

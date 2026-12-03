@@ -44,6 +44,56 @@ input:focus-visible {
   min-height: 100vh;
 }
 
+.landing-page {
+  min-height: 100vh;
+  padding: 24px;
+  display: grid;
+  place-items: center;
+  background: #f8f9fb;
+}
+
+.landing-card {
+  width: min(420px, 100%);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.landing-logo {
+  width: min(300px, 82vw);
+  max-height: 74px;
+  object-fit: contain;
+}
+
+.landing-description {
+  margin: 30px 0 24px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.landing-connect {
+  display: flex;
+  justify-content: center;
+}
+
+.landing-login-button {
+  min-height: 42px;
+  padding: 0 22px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.landing-login-button:hover {
+  border-color: var(--primary);
+  color: var(--primary-dark);
+}
+
 .top-header {
   position: fixed;
   z-index: 20;
@@ -80,17 +130,6 @@ input:focus-visible {
   color: #ffffff;
   background: var(--primary);
   font-weight: 700;
-}
-
-.header-wallet-link {
-  min-height: 44px;
-  padding: 0 19px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  color: var(--text);
-  text-decoration: none;
 }
 
 .sidebar {
@@ -514,6 +553,76 @@ input:focus-visible {
   cursor: not-allowed;
 }
 
+.transaction-modal-backdrop {
+  position: fixed;
+  z-index: 100;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(36, 45, 54, 0.42);
+}
+
+.transaction-modal {
+  width: min(360px, 100%);
+  min-height: 190px;
+  padding: 32px 26px;
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--muted);
+  text-align: center;
+  background: var(--surface);
+  box-shadow: 0 18px 50px rgba(49, 74, 92, 0.2);
+}
+
+.transaction-modal strong {
+  color: var(--text);
+  font-size: 16px;
+}
+
+.transaction-modal span:last-child {
+  font-size: 13px;
+}
+
+.transaction-spinner,
+.transaction-status {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+
+.transaction-spinner {
+  border: 4px solid #d9edf4;
+  border-top-color: var(--primary);
+  animation: transaction-spin 800ms linear infinite;
+}
+
+.transaction-status {
+  color: #ffffff;
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.transaction-status-success {
+  background: #27a36a;
+}
+
+.transaction-status-failure {
+  background: #d35d5d;
+}
+
+@keyframes transaction-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .secondary-button {
   margin-top: 24px;
   color: #ffffff;
@@ -649,10 +758,6 @@ input:focus-visible {
   .usdc-mark {
     width: 22px;
     height: 22px;
-  }
-
-  .header-wallet-link {
-    display: none;
   }
 
   .sidebar {

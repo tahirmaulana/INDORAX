@@ -1,97 +1,85 @@
 # INDORAX
 
-INDORAX is a testnet exchange prototype for a demo IDR ledger and USDC on
-Optimism Sepolia. It uses Dynamic for embedded-wallet authentication and
-provides a web app, API, and worker workspace.
+INDORAX adalah dummy bursa testnet untuk mock-ledger IDR dan USDC di jaringan Optimism Sepolia. Proyek ini menggunakan Dynamic untuk autentikasi embedded-wallet dengan Google OAuth.
 
-## Current status
+## Status
 
-- IDR balances are fixture balances stored in PostgreSQL; they are not real
-  money.
-- USDC and ETH wallet balances are read from Optimism Sepolia.
-- The Funds page offers a browser-only conversion simulation with demo
-  balances. It does not call the API or move funds; live conversion is not
-  enabled.
-- The worker currently validates its configuration and reports a heartbeat;
-  it does not process conversions.
+- Saldo IDR adalah saldo mock database yang disimpan di PostgreSQL.
+- USDC dan ETH wallet merupakan testnet di jaringan Optimism Sepolia.
 
-Do not use this prototype to handle real deposits, withdrawals, or customer
-funds.
+## Struktur Proyek
 
-## Project structure
+- `apps/web` - React dan Vite frontend.
+- `apps/api` - API Hono untuk autentikasi, sinkronisasi akun, saldo dompet,
+dan webhook Dynamic.
+- `apps/worker` - workspace worker konversi.
+- `packages/shared` - tipe dan konfigurasi bersama.
 
-- `apps/web` - React and Vite frontend.
-- `apps/api` - Hono API for authentication, account synchronization, wallet
-  balances, and Dynamic webhooks.
-- `apps/worker` - conversion worker workspace; processing is not implemented
-  yet.
-- `packages/shared` - shared configuration and types.
+## Infrastruktur
 
-## Requirements
-
-- Node.js 22 or newer
+- Node.js
 - npm
-- A Dynamic environment
-- A PostgreSQL database
-- An Optimism Sepolia RPC endpoint
+- Dynamic
+- PostgreSQL database
+- Optimism Sepolia RPC endpoint
 
-## Local setup
+## Persiapan lokal
 
-From the repository root:
+Dari root repositori:
 
 ```powershell
 Copy-Item .env.example .env
 npm ci
 ```
 
-Set the environment values in `.env` before starting the services:
+Atur nilai environment di `.env` sebelum memulai layanan:
 
-| Variable | Purpose |
+| Variabel | Tujuan |
 | --- | --- |
-| `DATABASE_URL` | PostgreSQL connection string used by the API and worker. |
-| `DYNAMIC_ENVIRONMENT_ID` | Dynamic environment ID used by the API and webhook handler. |
-| `VITE_DYNAMIC_ENVIRONMENT_ID` | Dynamic environment ID used by the web app. |
-| `DYNAMIC_JWKS_URL` | Dynamic JSON Web Key Set URL used to verify access tokens. |
-| `DYNAMIC_WEBHOOK_SECRET` | Secret used to verify signed Dynamic webhooks. |
-| `DYNAMIC_DELEGATION_STORAGE_KEY_BASE64` | Base64-encoded 32-byte key for encrypting stored delegation material. |
-| `DYNAMIC_DELEGATED_RSA_PRIVATE_KEY_PATH` | Path to the RSA private key used to decrypt delegation webhook payloads. The API also supports `DYNAMIC_DELEGATED_RSA_PRIVATE_KEY_PEM`. |
-| `OWNER_DYNAMIC_USER_ID` | Dynamic user ID that identifies the treasury owner. |
-| `TREASURY_WALLET_ADDRESS` | Canonical treasury wallet address checked by the webhook handler. |
-| `OP_SEPOLIA_RPC_URL` | Optimism Sepolia RPC endpoint used for on-chain reads. |
-| `CORS_ORIGINS` | Comma-separated web origins allowed to call the API, such as `http://localhost:5173`. |
-| `VITE_API_URL` | API base URL for the web app. Leave empty when the API is served from the same origin. |
+| `DATABASE_URL` | String koneksi PostgreSQL yang digunakan oleh API dan worker. |
+| `DYNAMIC_ENVIRONMENT_ID` | ID lingkungan Dynamic yang digunakan oleh API dan handler webhook. |
+| `VITE_DYNAMIC_ENVIRONMENT_ID` | ID lingkungan Dynamic yang digunakan oleh aplikasi web. |
+| `DYNAMIC_JWKS_URL` | URL JSON Web Key Set Dynamic yang digunakan untuk memverifikasi access token. |
+| `DYNAMIC_WEBHOOK_SECRET` | Secret yang digunakan untuk memverifikasi webhook Dynamic yang ditandatangani. |
+| `DYNAMIC_DELEGATION_STORAGE_KEY_BASE64` | Key 32 byte berenkode Base64 untuk mengenkripsi materi delegation yang disimpan. |
+| `DYNAMIC_DELEGATED_RSA_PRIVATE_KEY_PATH` | Path ke private key RSA yang digunakan untuk mendekripsi payload webhook delegation. API juga mendukung `DYNAMIC_DELEGATED_RSA_PRIVATE_KEY_PEM`. |
+| `OWNER_DYNAMIC_USER_ID` | ID pengguna Dynamic yang mengidentifikasi pemilik treasury. |
+| `TREASURY_WALLET_ADDRESS` | Alamat dompet treasury kanonis yang diperiksa oleh handler webhook. |
+| `OP_SEPOLIA_RPC_URL` | Endpoint RPC Optimism Sepolia yang digunakan untuk pembacaan on-chain. |
+| `CORS_ORIGINS` | Origin web yang dipisahkan koma dan diizinkan memanggil API, seperti `http://localhost:5173`. |
+| `VITE_API_URL` | URL dasar API untuk aplikasi web. Biarkan kosong saat API disajikan dari origin yang sama. |
 
-The database schema is in
-[`apps/api/src/database/schema.sql`](apps/api/src/database/schema.sql). Apply
-it only to a new, empty database, for example through the Neon SQL Editor.
+Skema database ada di
+[`apps/api/src/database/schema.sql`](apps/api/src/database/schema.sql). Terapkan
+skema tersebut hanya ke database baru yang kosong, misalnya melalui Neon SQL Editor.
 
-Start the API and web app in separate terminals:
+Mulai API dan aplikasi web di terminal terpisah:
 
 ```powershell
 npm run dev:api
 npm run dev:web
 ```
 
-The worker can be started separately with `npm run dev:worker`; it currently
-only checks configuration and emits a heartbeat.
+Worker dapat dimulai secara terpisah dengan `npm run dev:worker`; saat ini worker
+hanya memeriksa konfigurasi dan mengirim heartbeat.
 
-## Available scripts
+## Skrip yang tersedia
 
-| Command | Description |
+| Perintah | Deskripsi |
 | --- | --- |
-| `npm run dev:web` | Start the Vite frontend. |
-| `npm run dev:api` | Start the API in watch mode. |
-| `npm run dev:worker` | Start the worker in watch mode. |
-| `npm run build` | Build all workspaces. |
-| `npm run typecheck` | Type-check all workspaces. |
-| `npm test` | Run workspace tests that define a test script. |
+| `npm run dev:web` | Mulai frontend Vite. |
+| `npm run dev:api` | Mulai API dalam mode watch. |
+| `npm run dev:worker` | Mulai worker dalam mode watch. |
+| `npm run build` | Build semua workspace. |
+| `npm run typecheck` | Type-check semua workspace. |
+| `npm test` | Jalankan tes workspace yang mendefinisikan skrip tes. |
 
-## API endpoints
+## Endpoint API
 
-- `GET /api/health` - API, database, and Optimism Sepolia connectivity.
-- `GET /api/config` - public network and conversion quote configuration.
-- `POST /api/webhooks/dynamic` - Dynamic webhook receiver.
-- `GET /api/auth/me` and `POST /api/auth/synchronize` - authenticated account
-  operations.
-- `GET /api/wallet/onchain` - authenticated Optimism Sepolia balances.
-- `GET /api/owner/treasury-automation` - owner-only delegation status.
+- `GET /api/health` - Konektivitas API, database, dan Optimism Sepolia.
+- `GET /api/config` - Konfigurasi jaringan publik dan kutipan konversi.
+- `POST /api/webhooks/dynamic` - Penerima webhook Dynamic.
+- `GET /api/auth/me` dan `POST /api/auth/synchronize` - Operasi akun
+  terautentikasi.
+- `GET /api/wallet/onchain` - Saldo Optimism Sepolia terautentikasi.
+- `GET /api/owner/treasury-automation` - Status delegation khusus owner.
