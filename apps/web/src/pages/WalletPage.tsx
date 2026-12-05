@@ -8,6 +8,9 @@ import {
   type OnchainBalances,
   type SynchronizedProfile
 } from '../auth/api';
+import idrLogoUrl from '../../assets/images/idr.png';
+import usdcLogoUrl from '../../assets/images/usdc.png';
+import ethLogoUrl from '../../assets/images/eth.png';
 
 function formatIdr(value: number): string {
   return `${Math.trunc(value).toLocaleString('id-ID')} IDR`;
@@ -114,36 +117,12 @@ export function WalletPage() {
     ? Math.trunc(usdcBalance * idrPerUsdc)
     : 0;
 
-  const totalEstimatedIdr =
-    idrAvailable + usdcIdrValue;
-
   return (
     <section>
       <div className="page-heading">
         <p className="page-kicker">INDORAX</p>
         <h1>Wallet</h1>
         <p>View your available balances and account liquidity.</p>
-      </div>
-
-      <div className="wallet-summary">
-        <div>
-          <span>Estimated Asset Value</span>
-          <strong>{formatIdr(totalEstimatedIdr)}</strong>
-        </div>
-
-        <div>
-          <span>IDR Account Balance</span>
-          <strong>{formatIdr(idrAvailable)}</strong>
-        </div>
-
-        <div>
-          <span>Network Gas</span>
-          <strong>
-            {onchain
-              ? `${formatToken(onchain.ethFormatted, 8)} ETH`
-              : 'Loading...'}
-          </strong>
-        </div>
       </div>
 
       {syncError && (
@@ -175,9 +154,11 @@ export function WalletPage() {
               <td>1</td>
               <td>
                 <div className="asset-name">
-                  <span className="asset-icon asset-icon-idr">
-                    IDR
-                  </span>
+                  <img
+                    src={idrLogoUrl}
+                    alt="IDR"
+                    className="asset-icon-img"
+                  />
                   <span>
                     <strong>IDR</strong>
                     <small>Rupiah</small>
@@ -193,9 +174,11 @@ export function WalletPage() {
               <td>2</td>
               <td>
                 <div className="asset-name">
-                  <span className="asset-icon asset-icon-usdc">
-                    $
-                  </span>
+                  <img
+                    src={usdcLogoUrl}
+                    alt="USDC"
+                    className="asset-icon-img"
+                  />
                   <span>
                     <strong>USDC</strong>
                     <small>USDC Coin · OP Sepolia</small>
@@ -209,6 +192,30 @@ export function WalletPage() {
               </td>
               <td>0 USDC</td>
               <td>{formatIdr(usdcIdrValue)}</td>
+            </tr>
+
+            <tr>
+              <td>3</td>
+              <td>
+                <div className="asset-name">
+                  <img
+                    src={ethLogoUrl}
+                    alt="ETH"
+                    className="asset-icon-img"
+                  />
+                  <span>
+                    <strong>ETH</strong>
+                    <small>Ethereum · OP Sepolia (Gas)</small>
+                  </span>
+                </div>
+              </td>
+              <td>
+                {onchain
+                  ? `${formatToken(onchain.ethFormatted, 8)} ETH`
+                  : 'Loading...'}
+              </td>
+              <td>0 ETH</td>
+              <td>—</td>
             </tr>
           </tbody>
         </table>
