@@ -334,9 +334,11 @@ export function FundsPage() {
     apiConfig?.token.decimals ?? INDORAXX_CONFIG.token.decimals;
   const scale = 10n ** BigInt(decimals);
   const rate = BigInt(
+    pendingOperation?.rateSnapshot ??
     apiConfig?.conversion.idrPerUsdc ??
-      INDORAXX_CONFIG.conversion.idrPerUsdc
+    INDORAXX_CONFIG.conversion.idrPerUsdc
   );
+
   const idrBalance = profile
     ? BigInt(Math.trunc(profile.idrAvailable))
     : 0n;
@@ -431,7 +433,12 @@ export function FundsPage() {
           operation = {
             direction: 'BUY',
             amount: parsedAmount.toString(),
-            idempotencyKey: `buy:${window.crypto.randomUUID()}`
+            rateSnapshot:
+              apiConfig.conversion.idrPerUsdc,
+            snapshotAt:
+              apiConfig.conversion.snapshotAt,
+            idempotencyKey:
+              `buy:${window.crypto.randomUUID()}`
           };
           savePendingOperation(operation);
         } else {
@@ -468,7 +475,14 @@ export function FundsPage() {
 
           operation = {
             direction: 'SELL',
-            amount: formatUsdcForWallet(parsedAmount, decimals),
+            amount: formatUsdcForWallet(
+              parsedAmount,
+              decimals
+            ),
+            rateSnapshot:
+              apiConfig.conversion.idrPerUsdc,
+            snapshotAt:
+              apiConfig.conversion.snapshotAt,
             transactionHash
           };
           savePendingOperation(operation);
@@ -493,7 +507,9 @@ export function FundsPage() {
 
         conversion = await submitBuyConversion(
           activeOperation.amount,
-          activeOperation.idempotencyKey
+          activeOperation.idempotencyKey,
+          activeOperation.rateSnapshot,
+          activeOperation.snapshotAt
         );
       } else {
         if (!activeOperation.transactionHash) {
@@ -501,7 +517,9 @@ export function FundsPage() {
         }
 
         conversion = await submitSellConversion(
-          activeOperation.transactionHash
+          activeOperation.transactionHash,
+          activeOperation.rateSnapshot,
+          activeOperation.snapshotAt
         );
       }
 
@@ -587,7 +605,7 @@ export function FundsPage() {
 
   const receiveText =
     receivedAmount === null
-      ? '—'
+      ? 'â€”'
       : isBuy
         ? formatUsdc(receivedAmount, decimals)
         : formatIdr(receivedAmount);
@@ -746,7 +764,7 @@ export function FundsPage() {
                       }
                       aria-hidden="true"
                     >
-                      {transactionModal.phase === 'success' ? '✓' : '!'}
+                      {transactionModal.phase === 'success' ? 'âœ“' : '!'}
                     </span>
                     <strong>
                       {transactionModal.phase === 'success'
@@ -796,13 +814,13 @@ export function FundsPage() {
                     {transaction.direction === 'IDR_TO_USDC'
                       ? transaction.idrAmount
                         ? formatIdr(BigInt(transaction.idrAmount))
-                        : '—'
+                        : 'â€”'
                       : transaction.usdcAmountAtomic
                         ? formatUsdc(
                             BigInt(transaction.usdcAmountAtomic),
                             decimals
                           )
-                        : '—'}
+                        : 'â€”'}
                   </span>
                 </div>
               </div>

@@ -17,6 +17,11 @@ import {
   getConversionStatus,
   getPublicConversionConfig
 } from './conversions/service.js';
+import {
+  getMarketRates,
+  startMarketRates,
+  stopMarketRates
+} from './rates/tokocrypto.js';
 
 const app = new Hono();
 
@@ -75,7 +80,19 @@ app.get('/api/health', async (context) => {
 });
 
 app.get('/api/config', async (context) => {
-  const conversionConfig = await getPublicConversionConfig();
+  const conversionConfig =
+    await getPublicConversionConfig();
+
+  let rates;
+
+  try {
+    rates = getMarketRates();
+  } catch {
+    return context.json(
+      { error: 'Market rates are not available' },
+      503
+    );
+  }
 
   return context.json({
     network: {
@@ -89,9 +106,12 @@ app.get('/api/config', async (context) => {
       decimals: INDORAXX_CONFIG.token.decimals
     },
     conversion: {
-      idrPerUsdc:
-        INDORAXX_CONFIG.conversion.idrPerUsdc,
-      feeRate: INDORAXX_CONFIG.conversion.feeRate,
+      idrPerUsdc: rates.usdc.rate,
+      snapshotAt: rates.usdc.snapshotAt,
+      sourceOpenTime:
+        rates.usdc.sourceOpenTime,
+      feeRate:
+        INDORAXX_CONFIG.conversion.feeRate,
       treasuryWalletAddress:
         conversionConfig.treasuryWalletAddress
     }
@@ -273,7 +293,9 @@ app.post('/api/conversions/sell', async (context) => {
 
     const conversion = await beginSell(
       identity.dynamicUserId,
-      body.transactionHash
+      body.transactionHash,
+      body.rateSnapshot,
+      body.snapshotAt
     );
 
     return context.json(
@@ -322,7 +344,9 @@ app.post('/api/conversions/buy', async (context) => {
     const conversion = await beginBuy(
       identity.dynamicUserId,
       body.idrAmount,
-      context.req.header('Idempotency-Key')
+      context.req.header('Idempotency-Key'),
+      body.rateSnapshot,
+      body.snapshotAt
     );
 
     return context.json(
@@ -409,7 +433,25 @@ app.get('/api/wallet/onchain', async (context) => {
       account.walletAddress
     );
 
-    return context.json({ balances });
+    const rates = getMarketRates();
+
+    return context.json({
+      balances: {
+        ...balances,
+        usdcEstimatedIdr: Math.trunc(
+          Number(balances.usdcFormatted) *
+          rates.usdc.rate
+        ),
+        ethEstimatedIdr: Math.trunc(
+          Number(balances.ethFormatted) *
+          rates.eth.rate
+        ),
+        usdcIdrRate: rates.usdc.rate,
+        ethIdrRate: rates.eth.rate,
+        rateSnapshotAt:
+          rates.usdc.snapshotAt
+      }
+    });
   } catch (error) {
     console.error('[indoraxx-api] on-chain balance read failed', error);
 
@@ -438,6 +480,8 @@ app.onError((error, context) => {
 
 const port = Number(process.env.PORT ?? 4000);
 
+await startMarketRates();
+
 serve({
   fetch: app.fetch,
   port,
@@ -448,8 +492,14 @@ console.log(
   `[indoraxx-api] listening on 0.0.0.0:${port}`
 );
 
-async function shutdown(signal: string): Promise<void> {
-  console.log(`[indoraxx-api] received ${signal}`);
+async function shutdown(
+  signal: string
+): Promise<void> {
+  console.log(
+    `[indoraxx-api] received ${signal}`
+  );
+
+  stopMarketRates();
   await database.end();
   process.exit(0);
 }

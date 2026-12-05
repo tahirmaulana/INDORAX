@@ -186,7 +186,7 @@ export function WalletPage() {
                   </span>
                   <span>
                     <strong>USDC</strong>
-                    <small>USD Coin · OP Sepolia</small>
+                    <small>USDC Coin · OP Sepolia</small>
                   </span>
                 </div>
               </td>

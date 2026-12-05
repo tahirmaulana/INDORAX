@@ -28,6 +28,7 @@ import {
   usdcAtomicToIdr
 } from './amounts.js';
 import { resolveTreasuryAddress } from './treasury.js';
+import { requirePublishedUsdcSnapshot } from '../rates/tokocrypto.js';
 
 const transferEvent = parseAbiItem(
   'event Transfer(address indexed from, address indexed to, uint256 value)'
@@ -574,7 +575,10 @@ async function reconcileSell(
   }
 
   const usdcAmount = transfers[0];
-  const idrAmount = usdcAtomicToIdr(usdcAmount);
+  const idrAmount = usdcAtomicToIdr(
+    usdcAmount,
+    BigInt(conversion.rate_snapshot)
+  );
 
   if (idrAmount <= 0n || idrAmount > maxPostgresBigint) {
     await markSellFailed(
@@ -713,7 +717,8 @@ async function reserveBuy(
   idempotencyKey: string,
   idrAmount: bigint,
   usdcAmount: bigint,
-  ownerAccountId: string
+  ownerAccountId: string,
+  rateSnapshot: number
 ): Promise<{ conversion: ConversionRow; created: boolean }> {
   return inTransaction(async (client) => {
     const existing = await client.query<ConversionRow>(
@@ -799,7 +804,7 @@ async function reserveBuy(
         accountId,
         idrAmount.toString(),
         usdcAmount.toString(),
-        INDORAXX_CONFIG.conversion.idrPerUsdc,
+        rateSnapshot,
         idempotencyKey
       ]
     );
@@ -1113,9 +1118,28 @@ async function reconcileBuy(
 
 export async function beginSell(
   dynamicUserId: string,
-  transactionHash: unknown
+  transactionHash: unknown,
+  rawRateSnapshot: unknown,
+  rawSnapshotAt: unknown
 ): Promise<ConversionResponse> {
   const hash = requireTransactionHash(transactionHash);
+
+  let publishedSnapshot;
+
+  try {
+    publishedSnapshot =
+      requirePublishedUsdcSnapshot(
+        rawRateSnapshot,
+        rawSnapshotAt
+      );
+  } catch (error) {
+    throw new ConversionError(
+      error instanceof Error
+        ? error.message
+        : 'Invalid USDC rate snapshot',
+      409
+    );
+  }
   const account = await findAccount(dynamicUserId);
   const accountId = account.id;
 
@@ -1133,7 +1157,7 @@ export async function beginSell(
     `,
     [
       accountId,
-      INDORAXX_CONFIG.conversion.idrPerUsdc,
+      publishedSnapshot.rate,
       hash,
       `sell:${hash}`
     ]
@@ -1173,10 +1197,34 @@ export async function beginSell(
 export async function beginBuy(
   dynamicUserId: string,
   rawIdrAmount: unknown,
-  idempotencyKeyValue: string | undefined
+  idempotencyKeyValue: string | undefined,
+  rawRateSnapshot: unknown,
+  rawSnapshotAt: unknown
 ): Promise<ConversionResponse> {
-  const idrAmount = parseIdrAmount(rawIdrAmount);
-  const usdcAmount = idrToUsdcAtomic(idrAmount);
+  let publishedSnapshot;
+
+  try {
+    publishedSnapshot =
+      requirePublishedUsdcSnapshot(
+        rawRateSnapshot,
+        rawSnapshotAt
+      );
+  } catch (error) {
+    throw new ConversionError(
+      error instanceof Error
+        ? error.message
+        : 'Invalid USDC rate snapshot',
+      409
+    );
+  }
+
+  const idrAmount =
+    parseIdrAmount(rawIdrAmount);
+
+  const usdcAmount = idrToUsdcAtomic(
+    idrAmount,
+    BigInt(publishedSnapshot.rate)
+  );
 
   if (usdcAmount <= 0n) {
     throw new ConversionError(
@@ -1205,9 +1253,14 @@ export async function beginBuy(
   );
 
   if (existing) {
-    if (existing.idr_amount !== idrAmount.toString()) {
+    if (
+      existing.idr_amount !==
+        idrAmount.toString() ||
+      existing.rate_snapshot !==
+        publishedSnapshot.rate.toString()
+    ) {
       throw new ConversionError(
-        'Idempotency key was already used for a different amount',
+        'Idempotency key was already used for a different amount or rate',
         409
       );
     }
@@ -1276,7 +1329,8 @@ export async function beginBuy(
     idempotencyKeyValue,
     idrAmount,
     usdcAmount,
-    ownerAccountId
+    ownerAccountId,
+    publishedSnapshot.rate
   );
 
   if (!reserved.created) {

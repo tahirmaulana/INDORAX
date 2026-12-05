@@ -22,8 +22,8 @@ test('rejects invalid and out-of-range IDR amounts', () => {
 });
 
 test('converts between IDR and USDC atomic units without floating point', () => {
-  assert.equal(idrToUsdcAtomic(18_000n), 1_000_000n);
-  assert.equal(idrToUsdcAtomic(50_000n), 2_777_777n);
-  assert.equal(usdcAtomicToIdr(1_000_000n), 18_000n);
-  assert.equal(usdcAtomicToIdr(1_000_001n), 18_000n);
+  assert.equal(idrToUsdcAtomic(18_000n, 18_000n), 1_000_000n);
+  assert.equal(idrToUsdcAtomic(50_000n, 18_000n), 2_777_777n);
+  assert.equal(usdcAtomicToIdr(1_000_000n, 18_000n), 18_000n);
+  assert.equal(usdcAtomicToIdr(1_000_001n, 18_000n), 18_000n);
 });

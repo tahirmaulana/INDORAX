@@ -46,6 +46,8 @@ export interface ApiConfig {
   };
   conversion: {
     idrPerUsdc: number;
+    snapshotAt: string;
+    sourceOpenTime: number;
     feeRate: number;
     treasuryWalletAddress: string | null;
   };
@@ -167,13 +169,19 @@ Promise<OnchainBalances> {
 }
 
 export async function submitSellConversion(
-  transactionHash: string
+  transactionHash: string,
+  rateSnapshot: number,
+  snapshotAt: string
 ): Promise<ConversionRecord> {
   const body = await authenticatedRequest<{
     conversion: ConversionRecord;
   }>('/api/conversions/sell', {
     method: 'POST',
-    body: JSON.stringify({ transactionHash })
+    body: JSON.stringify({
+      transactionHash,
+      rateSnapshot,
+      snapshotAt
+    })
   });
 
   return body.conversion;
@@ -181,7 +189,9 @@ export async function submitSellConversion(
 
 export async function submitBuyConversion(
   idrAmount: string,
-  idempotencyKey: string
+  idempotencyKey: string,
+  rateSnapshot: number,
+  snapshotAt: string
 ): Promise<ConversionRecord> {
   const body = await authenticatedRequest<{
     conversion: ConversionRecord;
@@ -190,7 +200,11 @@ export async function submitBuyConversion(
     headers: {
       'Idempotency-Key': idempotencyKey
     },
-    body: JSON.stringify({ idrAmount })
+    body: JSON.stringify({
+      idrAmount,
+      rateSnapshot,
+      snapshotAt
+    })
   });
 
   return body.conversion;
