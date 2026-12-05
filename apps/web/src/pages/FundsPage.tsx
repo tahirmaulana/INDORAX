@@ -287,6 +287,30 @@ export function FundsPage() {
     };
   }, [pendingStorageKey, primaryWallet?.address, user]);
 
+  useEffect(() => {
+    if (!user || !primaryWallet?.address || processing) {
+      return;
+    }
+
+    let cancelled = false;
+    const interval = window.setInterval(() => {
+      void fetchApiConfig()
+        .then((config) => {
+          if (!cancelled) {
+            setApiConfig(config);
+          }
+        })
+        .catch(() => {
+          // Keep current rate quote if background refresh fails.
+        });
+    }, 30_000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [primaryWallet?.address, processing, user]);
+
   function persistPendingOperation(
     operation: PendingConversionOperation | null
   ): boolean {

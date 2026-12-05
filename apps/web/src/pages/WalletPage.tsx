@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useDynamicContext } from '@dynamic-labs/sdk-react-core';
 import { INDORAXX_CONFIG } from '@indoraxx/shared';
 import {
+  fetchApiConfig,
   fetchOnchainBalances,
   synchronizeAuthenticatedAccount,
   type OnchainBalances,
@@ -32,6 +33,9 @@ export function WalletPage() {
     useState<SynchronizedProfile | null>(null);
   const [onchain, setOnchain] =
     useState<OnchainBalances | null>(null);
+  const [idrPerUsdc, setIdrPerUsdc] = useState<number>(
+    INDORAXX_CONFIG.conversion.idrPerUsdc
+  );
   const [syncError, setSyncError] =
     useState<string | null>(null);
   const [chainError, setChainError] =
@@ -47,6 +51,16 @@ export function WalletPage() {
       setChainError(null);
       return;
     }
+
+    void fetchApiConfig()
+      .then((config) => {
+        if (!cancelled && Number.isFinite(config.conversion.idrPerUsdc)) {
+          setIdrPerUsdc(config.conversion.idrPerUsdc);
+        }
+      })
+      .catch(() => {
+        // Fall back to default rate if config fetch fails.
+      });
 
     void synchronizeAuthenticatedAccount(primaryWallet.address)
       .then(async (synchronizedProfile) => {
@@ -97,9 +111,7 @@ export function WalletPage() {
   const usdcBalance = Number(onchain?.usdcFormatted ?? '0');
 
   const usdcIdrValue = Number.isFinite(usdcBalance)
-    ? Math.trunc(
-        usdcBalance * INDORAXX_CONFIG.conversion.idrPerUsdc
-      )
+    ? Math.trunc(usdcBalance * idrPerUsdc)
     : 0;
 
   const totalEstimatedIdr =

@@ -7,6 +7,14 @@ const USDC_SCALE = 10n ** BigInt(
 const POSTGRES_BIGINT_MAX =
   9_223_372_036_854_775_807n;
 
+function requirePositiveRate(idrPerUsdc: bigint): bigint {
+  if (idrPerUsdc <= 0n) {
+    throw new Error('Conversion rate must be positive');
+  }
+
+  return idrPerUsdc;
+}
+
 export function parseIdrAmount(
   value: unknown
 ): bigint {
@@ -32,16 +40,12 @@ export function idrToUsdcAtomic(
   idrAmount: bigint,
   idrPerUsdc: bigint
 ): bigint {
-  return (
-    idrAmount * USDC_SCALE
-  ) / idrPerUsdc;
+  return (idrAmount * USDC_SCALE) / requirePositiveRate(idrPerUsdc);
 }
 
 export function usdcAtomicToIdr(
   usdcAmountAtomic: bigint,
   idrPerUsdc: bigint
 ): bigint {
-  return (
-    usdcAmountAtomic * idrPerUsdc
-  ) / USDC_SCALE;
+  return (usdcAmountAtomic * requirePositiveRate(idrPerUsdc)) / USDC_SCALE;
 }

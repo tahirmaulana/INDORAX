@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Navigate, NavLink, Route, Routes } from 'react-router-dom';
 import {
   DynamicWidget,
   useDynamicContext
 } from '@dynamic-labs/sdk-react-core';
+import { INDORAXX_CONFIG } from '@indoraxx/shared';
+import { fetchApiConfig } from './auth/api';
 import { AccountPage } from './pages/AccountPage';
 import { FundsPage } from './pages/FundsPage';
 import { WalletPage } from './pages/WalletPage';
@@ -15,6 +17,33 @@ const navClass = ({ isActive }: { isActive: boolean }) =>
 export function App() {
   const { user, primaryWallet, handleLogOut } = useDynamicContext();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [idrPerUsdc, setIdrPerUsdc] = useState<number>(
+    INDORAXX_CONFIG.conversion.idrPerUsdc
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadRate = () => {
+      void fetchApiConfig()
+        .then((config) => {
+          if (!cancelled && Number.isFinite(config.conversion.idrPerUsdc)) {
+            setIdrPerUsdc(config.conversion.idrPerUsdc);
+          }
+        })
+        .catch(() => {
+          // Keep the last known rate if config refresh fails transiently.
+        });
+    };
+
+    loadRate();
+    const interval = window.setInterval(loadRate, 30_000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, []);
 
   const closeSidebar = () => setSidebarOpen(false);
   const identity =
@@ -61,7 +90,7 @@ export function App() {
 
         <div className="header-rate">
           <span className="usdc-mark">$</span>
-          <span>1 USDC = 18.000 IDR</span>
+          <span>1 USDC = {idrPerUsdc.toLocaleString('id-ID')} IDR</span>
         </div>
 
       </header>

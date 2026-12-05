@@ -9,7 +9,7 @@
   ],
   "scripts": {
     "dev:web": "npm run dev --workspace @indoraxx/web",
-    "dev:api": "npm run dev --workspace @indoraxx/api",
+    "dev:api": "npm run build:shared && npm run dev --workspace @indoraxx/api",
     "dev:worker": "npm run dev --workspace @indoraxx/worker",
     "build:shared": "npm run build --workspace @indoraxx/shared",
     "build": "npm run build:shared && npm run build --workspace @indoraxx/api && npm run build --workspace @indoraxx/worker && npm run build --workspace @indoraxx/web",
