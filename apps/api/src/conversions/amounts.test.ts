@@ -27,3 +27,10 @@ test('converts between IDR and USDC atomic units without floating point', () => 
   assert.equal(usdcAtomicToIdr(1_000_000n, 18_000n), 18_000n);
   assert.equal(usdcAtomicToIdr(1_000_001n, 18_000n), 18_000n);
 });
+
+test('supports dynamic IDR per USDC rates', () => {
+  assert.equal(idrToUsdcAtomic(18_689n, 18_689n), 1_000_000n);
+  assert.equal(usdcAtomicToIdr(1_000_000n, 18_689n), 18_689n);
+  assert.throws(() => idrToUsdcAtomic(18_689n, 0n));
+  assert.throws(() => usdcAtomicToIdr(1_000_000n, -1n));
+});
