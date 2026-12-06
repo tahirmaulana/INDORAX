@@ -9,3 +9,7 @@ dist/
 .vercel/
 .railway/
 .context/
+
+# AI agent instructions (local only)
+AGENTS.md
+CLAUDE.md

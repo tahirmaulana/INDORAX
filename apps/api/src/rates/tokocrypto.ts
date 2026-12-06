@@ -1,4 +1,5 @@
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+const MAX_PUBLISHED_USDC_SNAPSHOTS = 24;
 
 type MarketSymbol = 'USDCIDR' | 'ETHIDR';
 
@@ -93,6 +94,26 @@ async function fetchSnapshot(
   );
 }
 
+export function recordPublishedSnapshot(
+  map: Map<string, RateSnapshot>,
+  snapshot: RateSnapshot,
+  maxEntries = MAX_PUBLISHED_USDC_SNAPSHOTS
+): void {
+  const key = `${snapshot.snapshotAt}:${snapshot.rate}`;
+  if (map.has(key)) {
+    map.delete(key);
+  }
+  map.set(key, snapshot);
+
+  while (map.size > maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) {
+      break;
+    }
+    map.delete(oldestKey);
+  }
+}
+
 async function refreshRates(): Promise<void> {
   if (refreshPromise) {
     return refreshPromise;
@@ -107,10 +128,7 @@ async function refreshRates(): Promise<void> {
     currentSnapshots.set('USDCIDR', usdc);
     currentSnapshots.set('ETHIDR', eth);
 
-    publishedUsdcSnapshots.set(
-      `${usdc.snapshotAt}:${usdc.rate}`,
-      usdc
-    );
+    recordPublishedSnapshot(publishedUsdcSnapshots, usdc);
   })().finally(() => {
     refreshPromise = null;
   });

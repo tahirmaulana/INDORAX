@@ -49,3 +49,22 @@ export function usdcAtomicToIdr(
 ): bigint {
   return (usdcAmountAtomic * requirePositiveRate(idrPerUsdc)) / USDC_SCALE;
 }
+
+export function parseHistoryLimit(
+  rawLimit: string | undefined
+): number {
+  if (rawLimit === undefined || rawLimit === '') {
+    return 50;
+  }
+
+  if (!/^[1-9]\d*$/.test(rawLimit)) {
+    throw new Error('Limit must be an integer between 1 and 100');
+  }
+
+  const limit = Number(rawLimit);
+  if (!Number.isSafeInteger(limit) || limit > 100) {
+    throw new Error('Limit must be an integer between 1 and 100');
+  }
+
+  return limit;
+}

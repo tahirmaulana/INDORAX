@@ -978,6 +978,140 @@ input:focus-visible {
   color: var(--text);
 }
 
+.recent-trades-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.recent-trades-header h3 {
+  margin: 0;
+}
+
+/* Riwayat Pembayaran */
+.history-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.history-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.history-filter-btn {
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: #ffffff;
+  color: #5b6673;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.history-filter-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary-dark);
+}
+
+.history-filter-btn-active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  font-weight: 600;
+}
+
+.history-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.history-badge-buy {
+  background: #e6f5fc;
+  color: #0b6d99;
+}
+
+.history-badge-sell {
+  background: #fff3e0;
+  color: #b55d00;
+}
+
+.history-badge-completed {
+  background: #e7f6e7;
+  color: #167a16;
+}
+
+.history-badge-pending {
+  background: #fff7df;
+  color: #8f6300;
+}
+
+.history-badge-failed {
+  background: #fdecec;
+  color: #a13b3b;
+}
+
+.history-status-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.history-reconcile-btn {
+  padding: 3px 8px;
+  border: 1px solid #cde9f6;
+  border-radius: 3px;
+  background: #eef9fd;
+  color: #0b6d99;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.history-reconcile-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: #dff3fb;
+}
+
+.history-reconcile-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.history-failure-note {
+  color: #a13b3b;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.history-tx-link {
+  color: var(--primary-dark);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  text-decoration: underline;
+}
+
+.history-empty {
+  text-align: center;
+  padding: 28px 16px;
+  color: var(--muted);
+}
+
 /* Floating Bantuan Button */
 .floating-help-wrap {
   position: fixed;

@@ -24,6 +24,7 @@ import { inTransaction, database } from '../database/client.js';
 import { opSepoliaClient } from '../blockchain/client.js';
 import {
   idrToUsdcAtomic,
+  parseHistoryLimit,
   parseIdrAmount,
   usdcAtomicToIdr
 } from './amounts.js';
@@ -137,15 +138,22 @@ function isRecord(
   );
 }
 
-async function getTreasuryAddress(): Promise<Address> {
-  const ownerDynamicUserId =
-    process.env.OWNER_DYNAMIC_USER_ID?.trim();
+const TREASURY_CACHE_TTL_MS = 60_000;
+let cachedTreasuryOwner: {
+  dynamicUserId: string;
+  address: string;
+  expiresAt: number;
+} | null = null;
 
-  if (!ownerDynamicUserId) {
-    throw new ConversionError(
-      'Treasury wallet is not configured',
-      503
-    );
+async function getOwnerWalletAddress(
+  ownerDynamicUserId: string
+): Promise<string | null> {
+  if (
+    cachedTreasuryOwner &&
+    cachedTreasuryOwner.dynamicUserId === ownerDynamicUserId &&
+    Date.now() < cachedTreasuryOwner.expiresAt
+  ) {
+    return cachedTreasuryOwner.address;
   }
 
   const ownerResult = await database.query<{
@@ -159,9 +167,34 @@ async function getTreasuryAddress(): Promise<Address> {
     `,
     [ownerDynamicUserId]
   );
+
+  const address = ownerResult.rows[0]?.embedded_wallet_address ?? null;
+  if (address) {
+    cachedTreasuryOwner = {
+      dynamicUserId: ownerDynamicUserId,
+      address,
+      expiresAt: Date.now() + TREASURY_CACHE_TTL_MS
+    };
+  }
+
+  return address;
+}
+
+async function getTreasuryAddress(): Promise<Address> {
+  const ownerDynamicUserId =
+    process.env.OWNER_DYNAMIC_USER_ID?.trim();
+
+  if (!ownerDynamicUserId) {
+    throw new ConversionError(
+      'Treasury wallet is not configured',
+      503
+    );
+  }
+
+  const ownerWalletAddress = await getOwnerWalletAddress(ownerDynamicUserId);
   const treasuryAddress = resolveTreasuryAddress(
     process.env.TREASURY_WALLET_ADDRESS,
-    ownerResult.rows[0]?.embedded_wallet_address
+    ownerWalletAddress
   );
 
   if (!treasuryAddress) {
@@ -184,22 +217,12 @@ export async function getPublicConversionConfig(): Promise<{
     return { treasuryWalletAddress: null };
   }
 
-  const ownerResult = await database.query<{
-    embedded_wallet_address: string;
-  }>(
-    `
-      SELECT embedded_wallet_address
-      FROM accounts
-      WHERE dynamic_user_id = $1
-        AND role = 'OWNER'
-    `,
-    [ownerDynamicUserId]
-  );
+  const ownerWalletAddress = await getOwnerWalletAddress(ownerDynamicUserId);
 
   return {
     treasuryWalletAddress: resolveTreasuryAddress(
       process.env.TREASURY_WALLET_ADDRESS,
-      ownerResult.rows[0]?.embedded_wallet_address
+      ownerWalletAddress
     )
   };
 }
@@ -299,7 +322,7 @@ async function findAccount(
 async function findConversion(
   dynamicUserId: string,
   conversionId: string
-): Promise<ConversionRow> {
+): Promise<{ conversion: ConversionRow; walletAddress: string }> {
   if (
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
       conversionId
@@ -311,9 +334,11 @@ async function findConversion(
     );
   }
 
-  const result = await database.query<ConversionRow>(
+  const result = await database.query<
+    ConversionRow & { embedded_wallet_address: string }
+  >(
     `
-      SELECT c.*
+      SELECT c.*, a.embedded_wallet_address
       FROM conversions c
       JOIN accounts a ON a.id = c.account_id
       WHERE c.id = $1 AND a.dynamic_user_id = $2
@@ -321,16 +346,17 @@ async function findConversion(
     [conversionId, dynamicUserId]
   );
 
-  const conversion = result.rows[0];
+  const row = result.rows[0];
 
-  if (!conversion) {
+  if (!row) {
     throw new ConversionError(
       'Conversion not found',
       404
     );
   }
 
-  return conversion;
+  const { embedded_wallet_address: walletAddress, ...conversion } = row;
+  return { conversion, walletAddress };
 }
 
 async function getReceipt(hash: Hex) {
@@ -1507,22 +1533,45 @@ export async function getConversionStatus(
   dynamicUserId: string,
   conversionId: string
 ): Promise<ConversionResponse> {
-  const conversion = await findConversion(
+  const { conversion, walletAddress } = await findConversion(
     dynamicUserId,
     conversionId
   );
-  const account = await findAccount(dynamicUserId);
 
   const reconciled =
     conversion.direction === 'USDC_TO_IDR'
-      ? await reconcileSell(
-          conversion,
-          account.embedded_wallet_address
-        )
-      : await reconcileBuy(
-          conversion,
-          account.embedded_wallet_address
-        );
+      ? await reconcileSell(conversion, walletAddress)
+      : await reconcileBuy(conversion, walletAddress);
 
   return toResponse(reconciled);
+}
+
+export async function listConversions(
+  dynamicUserId: string,
+  rawLimit?: string
+): Promise<ConversionResponse[]> {
+  let limit: number;
+  try {
+    limit = parseHistoryLimit(rawLimit);
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : 'Limit must be an integer between 1 and 100';
+    throw new ConversionError(message, 400);
+  }
+
+  const result = await database.query<ConversionRow>(
+    `
+      SELECT c.*
+      FROM conversions c
+      JOIN accounts a ON a.id = c.account_id
+      WHERE a.dynamic_user_id = $1
+      ORDER BY c.created_at DESC
+      LIMIT $2
+    `,
+    [dynamicUserId, limit]
+  );
+
+  return result.rows.map(toResponse);
 }

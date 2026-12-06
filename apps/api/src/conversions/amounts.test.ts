@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   idrToUsdcAtomic,
+  parseHistoryLimit,
   parseIdrAmount,
   usdcAtomicToIdr
 } from './amounts.js';
@@ -33,4 +34,15 @@ test('supports dynamic IDR per USDC rates', () => {
   assert.equal(usdcAtomicToIdr(1_000_000n, 18_689n), 18_689n);
   assert.throws(() => idrToUsdcAtomic(18_689n, 0n));
   assert.throws(() => usdcAtomicToIdr(1_000_000n, -1n));
+});
+
+test('parses history limit with default and bounds', () => {
+  assert.equal(parseHistoryLimit(undefined), 50);
+  assert.equal(parseHistoryLimit(''), 50);
+  assert.equal(parseHistoryLimit('1'), 1);
+  assert.equal(parseHistoryLimit('100'), 100);
+
+  for (const invalid of ['0', '-5', '101', 'abc', '1.5']) {
+    assert.throws(() => parseHistoryLimit(invalid));
+  }
 });

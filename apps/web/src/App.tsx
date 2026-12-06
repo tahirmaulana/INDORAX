@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, NavLink, Route, Routes } from 'react-router-dom';
 import {
   DynamicWidget,
@@ -10,9 +10,26 @@ import {
   fetchOnchainBalances,
   synchronizeAuthenticatedAccount
 } from './auth/api';
-import { AccountPage } from './pages/AccountPage';
-import { FundsPage } from './pages/FundsPage';
-import { WalletPage } from './pages/WalletPage';
+const AccountPage = lazy(() =>
+  import('./pages/AccountPage').then((module) => ({
+    default: module.AccountPage
+  }))
+);
+const FundsPage = lazy(() =>
+  import('./pages/FundsPage').then((module) => ({
+    default: module.FundsPage
+  }))
+);
+const HistoryPage = lazy(() =>
+  import('./pages/HistoryPage').then((module) => ({
+    default: module.HistoryPage
+  }))
+);
+const WalletPage = lazy(() =>
+  import('./pages/WalletPage').then((module) => ({
+    default: module.WalletPage
+  }))
+);
 import logoUrl from './assets/images/indorax-logo.png';
 import usdcLogoUrl from '../assets/images/usdc.png';
 
@@ -30,7 +47,10 @@ export function App() {
   const [idrPerUsdc, setIdrPerUsdc] = useState<number>(
     INDORAXX_CONFIG.conversion.idrPerUsdc
   );
-  const [estimatedTotalIdr, setEstimatedTotalIdr] = useState<number>(0);
+  const [sidebarIdrAvailable, setSidebarIdrAvailable] = useState<number>(0);
+  const [sidebarUsdcBalance, setSidebarUsdcBalance] = useState<number>(0);
+  const estimatedTotalIdr =
+    sidebarIdrAvailable + Math.trunc(sidebarUsdcBalance * idrPerUsdc);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -61,7 +81,8 @@ export function App() {
     let cancelled = false;
 
     if (!user || !primaryWallet?.address) {
-      setEstimatedTotalIdr(0);
+      setSidebarIdrAvailable(0);
+      setSidebarUsdcBalance(0);
       return;
     }
 
@@ -70,18 +91,15 @@ export function App() {
         if (cancelled) {
           return;
         }
-        let usdcValueIdr = 0;
+        setSidebarIdrAvailable(Math.trunc(profile.idrAvailable));
         try {
           const balances = await fetchOnchainBalances();
           const usdc = Number(balances.usdcFormatted);
-          if (Number.isFinite(usdc)) {
-            usdcValueIdr = Math.trunc(usdc * idrPerUsdc);
+          if (!cancelled && Number.isFinite(usdc)) {
+            setSidebarUsdcBalance(usdc);
           }
         } catch {
           // Use IDR balance alone if onchain balance fails transiently.
-        }
-        if (!cancelled) {
-          setEstimatedTotalIdr(Math.trunc(profile.idrAvailable) + usdcValueIdr);
         }
       })
       .catch(() => {
@@ -91,7 +109,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [idrPerUsdc, primaryWallet?.address, user]);
+  }, [primaryWallet?.address, user]);
 
   useEffect(() => {
     function handleOutsideClick(event: MouseEvent) {
@@ -234,6 +252,13 @@ export function App() {
                   Beli / Jual USDC Instan
                 </Link>
                 <Link
+                  to="/history"
+                  className="header-dropdown-item"
+                  onClick={() => setMenuOpen(false)}
+                >
+                  Riwayat Pembayaran
+                </Link>
+                <Link
                   to="/wallet"
                   className="header-dropdown-item"
                   onClick={() => setMenuOpen(false)}
@@ -341,6 +366,16 @@ export function App() {
             <span className="nav-label">Beli / Jual USDC Instan</span>
           </NavLink>
 
+          <NavLink className={navClass} to="/history" onClick={closeSidebar}>
+            <span className="nav-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3 2" />
+              </svg>
+            </span>
+            <span className="nav-label">Riwayat Pembayaran</span>
+          </NavLink>
+
           <NavLink className={navClass} to="/account" onClick={closeSidebar}>
             <span className="nav-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor">
@@ -372,12 +407,15 @@ export function App() {
       )}
 
       <main className="content">
-        <Routes>
-          <Route path="/wallet" element={<WalletPage />} />
-          <Route path="/funds" element={<FundsPage />} />
-          <Route path="/account" element={<AccountPage />} />
-          <Route path="*" element={<Navigate replace to="/funds" />} />
-        </Routes>
+        <Suspense fallback={<p className="status-message">Memuat halaman...</p>}>
+          <Routes>
+            <Route path="/wallet" element={<WalletPage />} />
+            <Route path="/funds" element={<FundsPage />} />
+            <Route path="/history" element={<HistoryPage />} />
+            <Route path="/account" element={<AccountPage />} />
+            <Route path="*" element={<Navigate replace to="/funds" />} />
+          </Routes>
+        </Suspense>
       </main>
 
       <div className="floating-help-wrap">

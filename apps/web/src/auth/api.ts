@@ -1,4 +1,5 @@
 import { getAuthToken } from '@dynamic-labs/sdk-react-core';
+import { createTtlLoader, dedupeInFlight } from './requestCache';
 
 const apiUrl =
   import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '') ?? '';
@@ -113,7 +114,10 @@ async function authenticatedRequest<T>(
   return body as T;
 }
 
-export async function fetchApiConfig(): Promise<ApiConfig> {
+const inFlightSyncRequests = new Map<string, Promise<SynchronizedProfile>>();
+const inFlightBalanceRequests = new Map<string, Promise<OnchainBalances>>();
+
+const loadApiConfig = createTtlLoader(15_000, async (): Promise<ApiConfig> => {
   const response = await fetch(`${apiUrl}/api/config`);
   const body = (await response.json().catch(() => ({}))) as {
     error?: string;
@@ -126,6 +130,10 @@ export async function fetchApiConfig(): Promise<ApiConfig> {
   }
 
   return body as ApiConfig;
+});
+
+export function fetchApiConfig(): Promise<ApiConfig> {
+  return loadApiConfig();
 }
 
 export async function fetchAuthenticatedAccount():
@@ -146,26 +154,33 @@ Promise<TreasuryAutomationStatus> {
   return body.automation;
 }
 
-export async function synchronizeAuthenticatedAccount(
+export function synchronizeAuthenticatedAccount(
   walletAddress: string
 ): Promise<SynchronizedProfile> {
-  const body = await authenticatedRequest<{
-    account: SynchronizedProfile;
-  }>('/api/auth/synchronize', {
-    method: 'POST',
-    body: JSON.stringify({ walletAddress })
-  });
+  return dedupeInFlight(
+    inFlightSyncRequests,
+    walletAddress.toLowerCase(),
+    async () => {
+      const body = await authenticatedRequest<{
+        account: SynchronizedProfile;
+      }>('/api/auth/synchronize', {
+        method: 'POST',
+        body: JSON.stringify({ walletAddress })
+      });
 
-  return body.account;
+      return body.account;
+    }
+  );
 }
 
-export async function fetchOnchainBalances():
-Promise<OnchainBalances> {
-  const body = await authenticatedRequest<{
-    balances: OnchainBalances;
-  }>('/api/wallet/onchain');
+export function fetchOnchainBalances(): Promise<OnchainBalances> {
+  return dedupeInFlight(inFlightBalanceRequests, 'onchain', async () => {
+    const body = await authenticatedRequest<{
+      balances: OnchainBalances;
+    }>('/api/wallet/onchain');
 
-  return body.balances;
+    return body.balances;
+  });
 }
 
 export async function submitSellConversion(
@@ -218,4 +233,14 @@ export async function fetchConversionStatus(
   }>(`/api/conversions/${encodeURIComponent(conversionId)}`);
 
   return body.conversion;
+}
+
+export async function fetchConversionHistory(
+  limit = 50
+): Promise<ConversionRecord[]> {
+  const body = await authenticatedRequest<{
+    conversions: ConversionRecord[];
+  }>(`/api/conversions?limit=${encodeURIComponent(String(limit))}`);
+
+  return body.conversions;
 }

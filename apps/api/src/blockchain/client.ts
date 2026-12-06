@@ -46,6 +46,8 @@ export interface OnchainBalances {
   blockNumber: string;
 }
 
+const inFlightBalanceReads = new Map<string, Promise<OnchainBalances>>();
+
 export async function readOnchainBalances(
   rawWalletAddress: string
 ): Promise<OnchainBalances> {
@@ -54,32 +56,44 @@ export async function readOnchainBalances(
   }
 
   const walletAddress = rawWalletAddress as Address;
+  const cacheKey = walletAddress.toLowerCase();
+  const existing = inFlightBalanceReads.get(cacheKey);
+  if (existing) {
+    return existing;
+  }
 
-  const [usdcAtomic, ethWei, blockNumber] = await Promise.all([
-    opSepoliaClient.readContract({
-      address: usdcAddress,
-      abi: erc20ReadAbi,
-      functionName: 'balanceOf',
-      args: [walletAddress]
-    }),
-    opSepoliaClient.getBalance({
-      address: walletAddress
-    }),
-    opSepoliaClient.getBlockNumber()
-  ]);
+  const request = (async () => {
+    const [usdcAtomic, ethWei, blockNumber] = await Promise.all([
+      opSepoliaClient.readContract({
+        address: usdcAddress,
+        abi: erc20ReadAbi,
+        functionName: 'balanceOf',
+        args: [walletAddress]
+      }),
+      opSepoliaClient.getBalance({
+        address: walletAddress
+      }),
+      opSepoliaClient.getBlockNumber()
+    ]);
 
-  return {
-    walletAddress,
-    network: INDORAXX_CONFIG.network.name,
-    chainId: INDORAXX_CONFIG.network.chainId,
-    usdcContractAddress: usdcAddress,
-    usdcAtomic: usdcAtomic.toString(),
-    usdcFormatted: formatUnits(
-      usdcAtomic,
-      INDORAXX_CONFIG.token.decimals
-    ),
-    ethWei: ethWei.toString(),
-    ethFormatted: formatUnits(ethWei, 18),
-    blockNumber: blockNumber.toString()
-  };
+    return {
+      walletAddress,
+      network: INDORAXX_CONFIG.network.name,
+      chainId: INDORAXX_CONFIG.network.chainId,
+      usdcContractAddress: usdcAddress,
+      usdcAtomic: usdcAtomic.toString(),
+      usdcFormatted: formatUnits(
+        usdcAtomic,
+        INDORAXX_CONFIG.token.decimals
+      ),
+      ethWei: ethWei.toString(),
+      ethFormatted: formatUnits(ethWei, 18),
+      blockNumber: blockNumber.toString()
+    };
+  })().finally(() => {
+    inFlightBalanceReads.delete(cacheKey);
+  });
+
+  inFlightBalanceReads.set(cacheKey, request);
+  return request;
 }

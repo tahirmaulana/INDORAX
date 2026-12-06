@@ -753,7 +753,12 @@ export function FundsPage() {
         Anda sedang berada di halaman Beli / Jual USDC Mode Cepat. Untuk detail aset dan alamat wallet silakan buka{' '}
         <Link to="/wallet" className="instant-info-link">
           Wallet
+        </Link>{' '}
+        atau lihat{' '}
+        <Link to="/history" className="instant-info-link">
+          Riwayat Pembayaran
         </Link>
+        .
       </div>
 
       {globalError && (
@@ -1164,7 +1169,12 @@ export function FundsPage() {
       {/* Recent Trades */}
       {recentConversions.length > 0 && (
         <article className="recent-trades-card">
-          <h3>Riwayat Transaksi Terakhir</h3>
+          <div className="recent-trades-header">
+            <h3>Riwayat Transaksi Terakhir</h3>
+            <Link to="/history" className="instant-info-link">
+              Lihat semua
+            </Link>
+          </div>
           <div className="recent-trades-list">
             {recentConversions.map((transaction) => (
               <div className="mock-transaction" key={transaction.id}>
