@@ -18,13 +18,11 @@ export default defineConfig({
             {
               name: 'viem-vendor',
               test: /node_modules[\\/](viem|ox|abitype|@noble|@scure)[\\/]/,
-              maxSize: 400_000,
               priority: 25
             },
             {
               name: 'dynamic-vendor',
-              test: /node_modules[\\/](@dynamic-labs|@dynamic-labs-connectors|@dynamic-labs-wallet)[\\/]/,
-              maxSize: 400_000,
+              test: /node_modules[\\/](@dynamic-labs|@dynamic-labs-connectors|@dynamic-labs-sdk|@dynamic-labs-wallet)[\\/]/,
               priority: 20
             },
             {
