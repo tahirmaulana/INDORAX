@@ -3,7 +3,10 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { INDORAXX_CONFIG } from '@indoraxx/shared';
 import { verifyDynamicAccessToken } from './auth/dynamic.js';
-import { readOnchainBalances } from './blockchain/client.js';
+import {
+  opSepoliaClient,
+  readOnchainBalances
+} from './blockchain/client.js';
 import {
   getAccountWallet,
   synchronizeAccount
@@ -15,7 +18,8 @@ import {
   beginSell,
   ConversionError,
   getConversionStatus,
-  getPublicConversionConfig
+  getPublicConversionConfig,
+  listConversions
 } from './conversions/service.js';
 import {
   getMarketRates,
@@ -64,9 +68,7 @@ app.get('/api/health', async (context) => {
     database.query<{ current_database: string }>(
       'SELECT current_database()'
     ),
-    import('./blockchain/client.js').then(
-      ({ opSepoliaClient }) => opSepoliaClient.getBlockNumber()
-    )
+    opSepoliaClient.getBlockNumber()
   ]);
 
   return context.json({
@@ -94,6 +96,7 @@ app.get('/api/config', async (context) => {
     );
   }
 
+  context.header('Cache-Control', 'public, max-age=15');
   return context.json({
     network: {
       name: INDORAXX_CONFIG.network.name,
@@ -112,6 +115,8 @@ app.get('/api/config', async (context) => {
         rates.usdc.sourceOpenTime,
       feeRate:
         INDORAXX_CONFIG.conversion.feeRate,
+      buyTaxBps: conversionConfig.buyTaxBps,
+      sellTaxBps: conversionConfig.sellTaxBps,
       treasuryWalletAddress:
         conversionConfig.treasuryWalletAddress
     }
@@ -369,6 +374,43 @@ app.post('/api/conversions/buy', async (context) => {
   }
 });
 
+app.get('/api/conversions', async (context) => {
+  let identity;
+
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json(
+      { error: 'Authentication required' },
+      401
+    );
+  }
+
+  try {
+    const conversions = await listConversions(
+      identity.dynamicUserId,
+      context.req.query('limit')
+    );
+
+    return context.json({ conversions });
+  } catch (error) {
+    if (error instanceof ConversionError) {
+      return context.json(
+        { error: error.message },
+        error.statusCode
+      );
+    }
+
+    console.error('[indoraxx-api] conversion history failed', error);
+    return context.json(
+      { error: 'Conversion history could not be read' },
+      500
+    );
+  }
+});
+
 app.get('/api/conversions/:conversionId', async (context) => {
   let identity;
 
@@ -429,8 +471,10 @@ app.get('/api/wallet/onchain', async (context) => {
       );
     }
 
+    const force = context.req.query('refresh') === '1';
     const balances = await readOnchainBalances(
-      account.walletAddress
+      account.walletAddress,
+      { force }
     );
 
     const rates = getMarketRates();

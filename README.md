@@ -22,7 +22,7 @@ dan webhook Dynamic.
 ## Infrastruktur
 
 - Node.js
-- npm
+- pnpm
 - Dynamic
 - PostgreSQL database
 - Optimism Sepolia RPC endpoint
@@ -58,7 +58,7 @@ Dari root repositori:
 
 ```powershell
 Copy-Item .env.example .env
-npm ci
+pnpm install --frozen-lockfile
 ```
 
 Atur nilai environment di `.env` sebelum memulai layanan:
@@ -85,23 +85,23 @@ skema tersebut hanya ke database baru yang kosong, misalnya melalui Neon SQL Edi
 Mulai API dan aplikasi web di terminal terpisah:
 
 ```powershell
-npm run dev:api
-npm run dev:web
+pnpm run dev:api
+pnpm run dev:web
 ```
 
-Worker dapat dimulai secara terpisah dengan `npm run dev:worker`; saat ini worker
+Worker dapat dimulai secara terpisah dengan `pnpm run dev:worker`; saat ini worker
 hanya memeriksa konfigurasi dan mengirim heartbeat.
 
 ## Skrip yang tersedia
 
 | Perintah | Deskripsi |
 | --- | --- |
-| `npm run dev:web` | Mulai frontend Vite. |
-| `npm run dev:api` | Mulai API dalam mode watch. |
-| `npm run dev:worker` | Mulai worker dalam mode watch. |
-| `npm run build` | Build semua workspace. |
-| `npm run typecheck` | Type-check semua workspace. |
-| `npm test` | Jalankan tes workspace yang mendefinisikan skrip tes. |
+| `pnpm run dev:web` | Mulai frontend Vite. |
+| `pnpm run dev:api` | Mulai API dalam mode watch. |
+| `pnpm run dev:worker` | Mulai worker dalam mode watch. |
+| `pnpm run build` | Build semua workspace. |
+| `pnpm run typecheck` | Type-check semua workspace. |
+| `pnpm test` | Jalankan tes workspace yang mendefinisikan skrip tes. |
 
 ## Endpoint API
 

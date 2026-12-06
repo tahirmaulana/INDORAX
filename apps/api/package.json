@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "node --env-file=../../.env --watch --import tsx src/index.ts",
     "build": "tsc -p tsconfig.json",
-    "test": "node --import tsx --test src/webhooks/dynamic.test.ts src/conversions/amounts.test.ts src/conversions/treasury.test.ts src/delegation/types.test.ts",
+    "test": "node --import tsx --test src/webhooks/dynamic.test.ts src/conversions/amounts.test.ts src/conversions/treasury.test.ts src/delegation/types.test.ts src/rates/tokocrypto.test.ts src/blockchain/balanceCache.test.ts src/database/migrateHelpers.test.ts",
     "start": "node --env-file-if-exists=../../.env dist/index.js",
+    "db:migrate": "node --env-file-if-exists=../../.env --import tsx src/database/migrate.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

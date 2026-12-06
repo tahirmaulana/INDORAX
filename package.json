@@ -14,7 +14,8 @@
     "build:shared": "npm run build --workspace @indoraxx/shared",
     "build": "npm run build:shared && npm run build --workspace @indoraxx/api && npm run build --workspace @indoraxx/worker && npm run build --workspace @indoraxx/web",
     "typecheck": "npm run build:shared && npm run typecheck --workspace @indoraxx/api && npm run typecheck --workspace @indoraxx/worker && npm run typecheck --workspace @indoraxx/web",
-    "test": "npm run test --workspaces --if-present"
+    "test": "npm run test --workspaces --if-present",
+    "db:migrate": "pnpm --filter @indoraxx/api db:migrate"
   },
   "engines": {
     "node": ">=22"

@@ -23,6 +23,13 @@ import {
   pollConversionUntilTerminal,
   type PendingConversionOperation
 } from './conversionFlow';
+import {
+  estimateBuyBreakdown,
+  estimateSellBreakdown,
+  formatTaxRatePercent,
+  getHistoryIdrBreakdown,
+  maxBuyPrincipalForBalance
+} from './historyFormat';
 import idrLogoUrl from '../../assets/images/idr.png';
 import usdcLogoUrl from '../../assets/images/usdc.png';
 
@@ -179,6 +186,8 @@ function StepperBar({ step }: { step: StepNumber }) {
 
 export function FundsPage() {
   const { user, primaryWallet } = useDynamicContext();
+  const isAuthenticated = Boolean(user);
+  const walletAddress = primaryWallet?.address ?? null;
   const [buyAmount, setBuyAmount] = useState('');
   const [sellAmount, setSellAmount] = useState('');
   const [buyStep, setBuyStep] = useState<StepNumber>(1);
@@ -189,7 +198,7 @@ export function FundsPage() {
   const [sellNotice, setSellNotice] = useState('');
 
   const pendingStorageKey = `indorax:pending-conversion:v1:${
-    primaryWallet?.address.toLowerCase() ?? 'guest'
+    walletAddress?.toLowerCase() ?? 'guest'
   }`;
   const [apiConfig, setApiConfig] = useState<ApiConfig | null>(null);
   const [profile, setProfile] = useState<SynchronizedProfile | null>(null);
@@ -205,6 +214,7 @@ export function FundsPage() {
   const [transactionModal, setTransactionModal] =
     useState<TransactionModalState | null>(null);
   const transactionModalTimer = useRef<number | null>(null);
+  const loadedWalletRef = useRef<string | null>(null);
 
   const processing = processingDirection !== null;
 
@@ -233,10 +243,6 @@ export function FundsPage() {
     let cancelled = false;
     let pending: PendingConversionOperation | null = null;
     let loadError = '';
-    setApiConfig(null);
-    setProfile(null);
-    setOnchain(null);
-    setLoading(true);
     setProcessingDirection(null);
 
     try {
@@ -269,7 +275,10 @@ export function FundsPage() {
     setPendingOperation(pending);
     setGlobalError(loadError);
 
-    if (!user || !primaryWallet?.address) {
+    if (!isAuthenticated || !walletAddress) {
+      loadedWalletRef.current = null;
+      setProfile(null);
+      setOnchain(null);
       setLoading(false);
       setGlobalError('Connect your Dynamic wallet to convert funds.');
       return () => {
@@ -277,21 +286,36 @@ export function FundsPage() {
       };
     }
 
-    void synchronizeAuthenticatedAccount(primaryWallet.address)
+    if (loadedWalletRef.current !== walletAddress) {
+      setProfile(null);
+      setOnchain(null);
+      setLoading(true);
+    }
+
+    void fetchApiConfig()
+      .then((config) => {
+        if (!cancelled) {
+          setApiConfig(config);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setGlobalError(
+            error instanceof Error
+              ? error.message
+              : 'Unable to load API configuration.'
+          );
+        }
+      });
+
+    void synchronizeAuthenticatedAccount(walletAddress)
       .then(async (synchronizedProfile) => {
         if (cancelled) {
           return;
         }
 
+        loadedWalletRef.current = walletAddress;
         setProfile(synchronizedProfile);
-
-        const config = await fetchApiConfig();
-
-        if (cancelled) {
-          return;
-        }
-
-        setApiConfig(config);
 
         try {
           const balances = await fetchOnchainBalances();
@@ -327,10 +351,10 @@ export function FundsPage() {
     return () => {
       cancelled = true;
     };
-  }, [pendingStorageKey, primaryWallet?.address, user]);
+  }, [isAuthenticated, pendingStorageKey, walletAddress]);
 
   useEffect(() => {
-    if (!user || !primaryWallet?.address || processing) {
+    if (!isAuthenticated || !walletAddress || processing) {
       return;
     }
 
@@ -351,7 +375,7 @@ export function FundsPage() {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [primaryWallet?.address, processing, user]);
+  }, [isAuthenticated, processing, walletAddress]);
 
   function persistPendingOperation(
     operation: PendingConversionOperation | null
@@ -381,7 +405,7 @@ export function FundsPage() {
 
     const synchronizedProfile =
       await synchronizeAuthenticatedAccount(primaryWallet.address);
-    const balances = await fetchOnchainBalances();
+    const balances = await fetchOnchainBalances(true);
 
     setProfile(synchronizedProfile);
     setOnchain(balances);
@@ -412,15 +436,27 @@ export function FundsPage() {
     ? BigInt(onchain.usdcAtomic)
     : 0n;
 
+  const buyTaxBps = apiConfig?.conversion.buyTaxBps ?? 0;
+  const sellTaxBps = apiConfig?.conversion.sellTaxBps ?? 0;
+
   const parsedBuyAmount = parseIdrInput(buyAmount);
+  const buyBreakdown =
+    parsedBuyAmount === null
+      ? null
+      : estimateBuyBreakdown(parsedBuyAmount, buyTaxBps);
   const buyReceiveAmount =
     parsedBuyAmount === null ? null : (parsedBuyAmount * scale) / rate;
   const buyEnoughBalance =
-    parsedBuyAmount !== null && parsedBuyAmount <= idrBalance;
+    buyBreakdown !== null && buyBreakdown.totalIdr <= idrBalance;
 
   const parsedSellAmount = parseUsdcInput(sellAmount, decimals);
-  const sellReceiveAmount =
+  const sellGrossIdr =
     parsedSellAmount === null ? null : (parsedSellAmount * rate) / scale;
+  const sellBreakdown =
+    sellGrossIdr === null
+      ? null
+      : estimateSellBreakdown(sellGrossIdr, sellTaxBps);
+  const sellReceiveAmount = sellBreakdown?.netIdr ?? null;
   const sellEnoughBalance =
     parsedSellAmount !== null && parsedSellAmount <= usdcBalance;
 
@@ -517,8 +553,13 @@ export function FundsPage() {
             );
           setProfile(currentProfile);
 
+          const buyRequiredIdr = estimateBuyBreakdown(
+            parsedAmount,
+            apiConfig.conversion.buyTaxBps ?? 0
+          ).totalIdr;
+
           if (
-            parsedAmount >
+            buyRequiredIdr >
             BigInt(Math.trunc(currentProfile.idrAvailable))
           ) {
             throw new Error('Saldo IDR tersedia tidak mencukupi.');
@@ -540,7 +581,7 @@ export function FundsPage() {
             throw new Error('Treasury wallet belum dikonfigurasi.');
           }
 
-          const currentBalances = await fetchOnchainBalances();
+          const currentBalances = await fetchOnchainBalances(true);
           setOnchain(currentBalances);
 
           if (parsedAmount > BigInt(currentBalances.usdcAtomic)) {
@@ -753,7 +794,12 @@ export function FundsPage() {
         Anda sedang berada di halaman Beli / Jual USDC Mode Cepat. Untuk detail aset dan alamat wallet silakan buka{' '}
         <Link to="/wallet" className="instant-info-link">
           Wallet
+        </Link>{' '}
+        atau lihat{' '}
+        <Link to="/history" className="instant-info-link">
+          Riwayat Pembayaran
         </Link>
+        .
       </div>
 
       {globalError && (
@@ -815,7 +861,12 @@ export function FundsPage() {
                         title="Gunakan seluruh saldo Rupiah"
                         disabled={processing || idrBalance <= 0n}
                         onClick={() => {
-                          setBuyAmount(idrBalance.toString());
+                          setBuyAmount(
+                            maxBuyPrincipalForBalance(
+                              idrBalance,
+                              buyTaxBps
+                            ).toString()
+                          );
                           setBuyNotice('');
                         }}
                       >
@@ -830,11 +881,49 @@ export function FundsPage() {
                       Harga akan dikalkulasi sesuai rate saat order dipasang (1 USDC ={' '}
                       <strong>{rate.toLocaleString('id-ID')} IDR</strong>, biaya 0%). Klik
                       &quot;Lanjutkan&quot; untuk mendapatkan konfirmasi estimasi.
-                      {buyReceiveAmount !== null && buyReceiveAmount > 0n && (
-                        <div className="trade-estimate-pill">
-                          Estimasi terima: <strong>{formatUsdc(buyReceiveAmount, decimals)}</strong>
-                        </div>
-                      )}
+                      {buyBreakdown !== null &&
+                        buyReceiveAmount !== null &&
+                        buyReceiveAmount > 0n && (
+                          <div className="trade-estimate-pill">
+                            <div className="trade-estimate-breakdown">
+                              <div className="trade-estimate-row">
+                                <span>Pokok</span>
+                                <strong>
+                                  {formatIdr(buyBreakdown.principalIdr)}
+                                </strong>
+                              </div>
+                              {buyTaxBps > 0 && (
+                                <div className="trade-estimate-row">
+                                  <span>
+                                    Estimasi PPN (
+                                    {formatTaxRatePercent(buyTaxBps)})
+                                  </span>
+                                  <strong>
+                                    {buyBreakdown.taxAmountIdr > 0n
+                                      ? `+${formatIdr(buyBreakdown.taxAmountIdr)}`
+                                      : formatIdr(0n)}
+                                  </strong>
+                                </div>
+                              )}
+                              <div className="trade-estimate-row">
+                                <span>Estimasi total dibayar</span>
+                                <strong>
+                                  {formatIdr(buyBreakdown.totalIdr)}
+                                </strong>
+                              </div>
+                              <div className="trade-estimate-row">
+                                <span>Estimasi terima</span>
+                                <strong>
+                                  {formatUsdc(buyReceiveAmount, decimals)}
+                                </strong>
+                              </div>
+                            </div>
+                            <div className="trade-estimate-note">
+                              Estimasi saja; nilai akhir ditetapkan saat
+                              settlement.
+                            </div>
+                          </div>
+                        )}
                     </div>
                   </div>
 
@@ -859,9 +948,11 @@ export function FundsPage() {
               {buyStep === 2 && (
                 <div className="trade-confirm-box">
                   <div className="trade-confirm-row">
-                    <span>Jumlah Rupiah</span>
+                    <span>Pokok Rupiah</span>
                     <strong>
-                      {parsedBuyAmount !== null ? formatIdr(parsedBuyAmount) : '—'}
+                      {buyBreakdown !== null
+                        ? formatIdr(buyBreakdown.principalIdr)
+                        : '—'}
                     </strong>
                   </div>
                   <div className="trade-confirm-row">
@@ -872,6 +963,28 @@ export function FundsPage() {
                     <span>Biaya Transaksi</span>
                     <strong>0%</strong>
                   </div>
+                  {buyTaxBps > 0 && (
+                    <div className="trade-confirm-row">
+                      <span>
+                        Estimasi PPN ({formatTaxRatePercent(buyTaxBps)})
+                      </span>
+                      <strong>
+                        {buyBreakdown !== null
+                          ? buyBreakdown.taxAmountIdr > 0n
+                            ? `+${formatIdr(buyBreakdown.taxAmountIdr)}`
+                            : formatIdr(0n)
+                          : '—'}
+                      </strong>
+                    </div>
+                  )}
+                  <div className="trade-confirm-row">
+                    <span>Estimasi Total Dibayar</span>
+                    <strong>
+                      {buyBreakdown !== null
+                        ? formatIdr(buyBreakdown.totalIdr)
+                        : '—'}
+                    </strong>
+                  </div>
                   <div className="trade-confirm-row trade-confirm-highlight">
                     <span>Estimasi Diterima</span>
                     <strong>
@@ -879,6 +992,10 @@ export function FundsPage() {
                         ? formatUsdc(buyReceiveAmount, decimals)
                         : '—'}
                     </strong>
+                  </div>
+                  <div className="trade-estimate-note">
+                    Estimasi saja; pajak dan jumlah akhir ditetapkan saat
+                    settlement.
                   </div>
                   {buyNotice && (
                     <div className="trade-inline-error" role="alert">
@@ -1028,9 +1145,37 @@ export function FundsPage() {
                       Harga akan dikalkulasi sesuai rate saat order dipasang (1 USDC ={' '}
                       <strong>{rate.toLocaleString('id-ID')} IDR</strong>, biaya 0%). Klik
                       &quot;Lanjutkan&quot; untuk mendapatkan konfirmasi estimasi.
-                      {sellReceiveAmount !== null && sellReceiveAmount > 0n && (
+                      {sellBreakdown !== null && sellBreakdown.grossIdr > 0n && (
                         <div className="trade-estimate-pill">
-                          Estimasi terima: <strong>{formatIdr(sellReceiveAmount)}</strong>
+                          <div className="trade-estimate-breakdown">
+                            <div className="trade-estimate-row">
+                              <span>Estimasi bruto</span>
+                              <strong>
+                                {formatIdr(sellBreakdown.grossIdr)}
+                              </strong>
+                            </div>
+                            {sellTaxBps > 0 && (
+                              <div className="trade-estimate-row">
+                                <span>
+                                  Estimasi PPh 22 (
+                                  {formatTaxRatePercent(sellTaxBps)})
+                                </span>
+                                <strong>
+                                  {sellBreakdown.taxAmountIdr > 0n
+                                    ? `-${formatIdr(sellBreakdown.taxAmountIdr)}`
+                                    : formatIdr(0n)}
+                                </strong>
+                              </div>
+                            )}
+                            <div className="trade-estimate-row">
+                              <span>Estimasi terima neto</span>
+                              <strong>{formatIdr(sellBreakdown.netIdr)}</strong>
+                            </div>
+                          </div>
+                          <div className="trade-estimate-note">
+                            Estimasi saja; nilai akhir ditetapkan saat
+                            settlement.
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1072,11 +1217,39 @@ export function FundsPage() {
                     <span>Biaya Transaksi</span>
                     <strong>0%</strong>
                   </div>
-                  <div className="trade-confirm-row trade-confirm-highlight">
-                    <span>Estimasi Diterima</span>
+                  <div className="trade-confirm-row">
+                    <span>Estimasi Nilai Bruto</span>
                     <strong>
-                      {sellReceiveAmount !== null ? formatIdr(sellReceiveAmount) : '—'}
+                      {sellBreakdown !== null
+                        ? formatIdr(sellBreakdown.grossIdr)
+                        : '—'}
                     </strong>
+                  </div>
+                  {sellTaxBps > 0 && (
+                    <div className="trade-confirm-row">
+                      <span>
+                        Estimasi PPh 22 ({formatTaxRatePercent(sellTaxBps)})
+                      </span>
+                      <strong>
+                        {sellBreakdown !== null
+                          ? sellBreakdown.taxAmountIdr > 0n
+                            ? `-${formatIdr(sellBreakdown.taxAmountIdr)}`
+                            : formatIdr(0n)
+                          : '—'}
+                      </strong>
+                    </div>
+                  )}
+                  <div className="trade-confirm-row trade-confirm-highlight">
+                    <span>Estimasi Diterima (Neto)</span>
+                    <strong>
+                      {sellBreakdown !== null
+                        ? formatIdr(sellBreakdown.netIdr)
+                        : '—'}
+                    </strong>
+                  </div>
+                  <div className="trade-estimate-note">
+                    Estimasi saja; pajak dan jumlah akhir ditetapkan saat
+                    settlement.
                   </div>
                   {sellNotice && (
                     <div className="trade-inline-error" role="alert">
@@ -1164,52 +1337,62 @@ export function FundsPage() {
       {/* Recent Trades */}
       {recentConversions.length > 0 && (
         <article className="recent-trades-card">
-          <h3>Riwayat Transaksi Terakhir</h3>
+          <div className="recent-trades-header">
+            <h3>Riwayat Transaksi Terakhir</h3>
+            <Link to="/history" className="instant-info-link">
+              Lihat semua
+            </Link>
+          </div>
           <div className="recent-trades-list">
-            {recentConversions.map((transaction) => (
-              <div className="mock-transaction" key={transaction.id}>
-                <div>
-                  <strong>
-                    {transaction.direction === 'IDR_TO_USDC'
-                      ? 'Beli USDC'
-                      : 'Jual USDC'}
-                  </strong>
-                  <span>
-                    {transaction.status === 'COMPLETED'
-                      ? new Date(transaction.completedAt ?? transaction.updatedAt)
-                          .toLocaleTimeString()
-                      : transaction.status}
-                  </span>
+            {recentConversions.map((transaction) => {
+              const idrBreakdown = getHistoryIdrBreakdown(transaction);
+
+              return (
+                <div className="mock-transaction" key={transaction.id}>
+                  <div>
+                    <strong>
+                      {transaction.direction === 'IDR_TO_USDC'
+                        ? 'Beli USDC'
+                        : 'Jual USDC'}
+                    </strong>
+                    <span>
+                      {transaction.status === 'COMPLETED'
+                        ? new Date(
+                            transaction.completedAt ?? transaction.updatedAt
+                          ).toLocaleTimeString()
+                        : transaction.status}
+                    </span>
+                  </div>
+                  <div>
+                    <strong>
+                      {transaction.direction === 'IDR_TO_USDC'
+                        ? transaction.usdcAmountAtomic
+                          ? formatUsdc(
+                              BigInt(transaction.usdcAmountAtomic),
+                              decimals
+                            )
+                          : 'Menunggu payout'
+                        : idrBreakdown
+                          ? formatIdr(idrBreakdown.netIdr)
+                          : 'Menunggu konfirmasi'}
+                    </strong>
+                    <span>
+                      Bayar{' '}
+                      {transaction.direction === 'IDR_TO_USDC'
+                        ? idrBreakdown
+                          ? formatIdr(idrBreakdown.netIdr)
+                          : '—'
+                        : transaction.usdcAmountAtomic
+                          ? formatUsdc(
+                              BigInt(transaction.usdcAmountAtomic),
+                              decimals
+                            )
+                          : '—'}
+                    </span>
+                  </div>
                 </div>
-                <div>
-                  <strong>
-                    {transaction.direction === 'IDR_TO_USDC'
-                      ? transaction.usdcAmountAtomic
-                        ? formatUsdc(
-                            BigInt(transaction.usdcAmountAtomic),
-                            decimals
-                          )
-                        : 'Menunggu payout'
-                      : transaction.idrAmount
-                        ? formatIdr(BigInt(transaction.idrAmount))
-                        : 'Menunggu konfirmasi'}
-                  </strong>
-                  <span>
-                    Bayar{' '}
-                    {transaction.direction === 'IDR_TO_USDC'
-                      ? transaction.idrAmount
-                        ? formatIdr(BigInt(transaction.idrAmount))
-                        : '—'
-                      : transaction.usdcAmountAtomic
-                        ? formatUsdc(
-                            BigInt(transaction.usdcAmountAtomic),
-                            decimals
-                          )
-                        : '—'}
-                  </span>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </article>
       )}

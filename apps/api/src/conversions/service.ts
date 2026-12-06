@@ -23,7 +23,10 @@ import {
 import { inTransaction, database } from '../database/client.js';
 import { opSepoliaClient } from '../blockchain/client.js';
 import {
+  calculateIdrTax,
   idrToUsdcAtomic,
+  loadTaxConfig,
+  parseHistoryLimit,
   parseIdrAmount,
   usdcAtomicToIdr
 } from './amounts.js';
@@ -51,6 +54,9 @@ type ConversionStatus =
   | 'PROCESSING'
   | 'COMPLETED'
   | 'FAILED';
+type ConversionTaxType = 'PPH22_FINAL' | 'PPN';
+
+const conversionTaxConfig = loadTaxConfig();
 
 interface DelegatedKeyShare {
   secretShare: string;
@@ -80,6 +86,9 @@ interface ConversionRow {
   idr_amount: string | null;
   usdc_amount_atomic: string | null;
   rate_snapshot: string;
+  tax_amount_idr: string;
+  tax_rate_bps: number;
+  tax_type: ConversionTaxType | null;
   status: ConversionStatus;
   source_tx_hash: string | null;
   payout_tx_hash: string | null;
@@ -108,6 +117,9 @@ export interface ConversionResponse {
   idrAmount: string | null;
   usdcAmountAtomic: string | null;
   rateSnapshot: string;
+  taxAmountIdr: string;
+  taxRateBps: number;
+  taxType: string | null;
   status: ConversionStatus;
   sourceTransactionHash: string | null;
   payoutTransactionHash: string | null;
@@ -137,15 +149,22 @@ function isRecord(
   );
 }
 
-async function getTreasuryAddress(): Promise<Address> {
-  const ownerDynamicUserId =
-    process.env.OWNER_DYNAMIC_USER_ID?.trim();
+const TREASURY_CACHE_TTL_MS = 60_000;
+let cachedTreasuryOwner: {
+  dynamicUserId: string;
+  address: string;
+  expiresAt: number;
+} | null = null;
 
-  if (!ownerDynamicUserId) {
-    throw new ConversionError(
-      'Treasury wallet is not configured',
-      503
-    );
+async function getOwnerWalletAddress(
+  ownerDynamicUserId: string
+): Promise<string | null> {
+  if (
+    cachedTreasuryOwner &&
+    cachedTreasuryOwner.dynamicUserId === ownerDynamicUserId &&
+    Date.now() < cachedTreasuryOwner.expiresAt
+  ) {
+    return cachedTreasuryOwner.address;
   }
 
   const ownerResult = await database.query<{
@@ -159,9 +178,34 @@ async function getTreasuryAddress(): Promise<Address> {
     `,
     [ownerDynamicUserId]
   );
+
+  const address = ownerResult.rows[0]?.embedded_wallet_address ?? null;
+  if (address) {
+    cachedTreasuryOwner = {
+      dynamicUserId: ownerDynamicUserId,
+      address,
+      expiresAt: Date.now() + TREASURY_CACHE_TTL_MS
+    };
+  }
+
+  return address;
+}
+
+async function getTreasuryAddress(): Promise<Address> {
+  const ownerDynamicUserId =
+    process.env.OWNER_DYNAMIC_USER_ID?.trim();
+
+  if (!ownerDynamicUserId) {
+    throw new ConversionError(
+      'Treasury wallet is not configured',
+      503
+    );
+  }
+
+  const ownerWalletAddress = await getOwnerWalletAddress(ownerDynamicUserId);
   const treasuryAddress = resolveTreasuryAddress(
     process.env.TREASURY_WALLET_ADDRESS,
-    ownerResult.rows[0]?.embedded_wallet_address
+    ownerWalletAddress
   );
 
   if (!treasuryAddress) {
@@ -176,31 +220,29 @@ async function getTreasuryAddress(): Promise<Address> {
 
 export async function getPublicConversionConfig(): Promise<{
   treasuryWalletAddress: string | null;
+  buyTaxBps: number;
+  sellTaxBps: number;
 }> {
   const ownerDynamicUserId =
     process.env.OWNER_DYNAMIC_USER_ID?.trim();
 
   if (!ownerDynamicUserId) {
-    return { treasuryWalletAddress: null };
+    return {
+      treasuryWalletAddress: null,
+      buyTaxBps: conversionTaxConfig.buyTaxBps,
+      sellTaxBps: conversionTaxConfig.sellTaxBps
+    };
   }
 
-  const ownerResult = await database.query<{
-    embedded_wallet_address: string;
-  }>(
-    `
-      SELECT embedded_wallet_address
-      FROM accounts
-      WHERE dynamic_user_id = $1
-        AND role = 'OWNER'
-    `,
-    [ownerDynamicUserId]
-  );
+  const ownerWalletAddress = await getOwnerWalletAddress(ownerDynamicUserId);
 
   return {
     treasuryWalletAddress: resolveTreasuryAddress(
       process.env.TREASURY_WALLET_ADDRESS,
-      ownerResult.rows[0]?.embedded_wallet_address
-    )
+      ownerWalletAddress
+    ),
+    buyTaxBps: conversionTaxConfig.buyTaxBps,
+    sellTaxBps: conversionTaxConfig.sellTaxBps
   };
 }
 
@@ -225,6 +267,14 @@ function toResponse(row: ConversionRow): ConversionResponse {
     idrAmount: row.idr_amount,
     usdcAmountAtomic: row.usdc_amount_atomic,
     rateSnapshot: row.rate_snapshot,
+    taxAmountIdr: row.tax_amount_idr ?? '0',
+    taxRateBps:
+      row.tax_rate_bps !== undefined &&
+      row.tax_rate_bps !== null &&
+      Number.isSafeInteger(Number(row.tax_rate_bps))
+        ? Number(row.tax_rate_bps)
+        : 0,
+    taxType: row.tax_type ?? null,
     status: row.status,
     sourceTransactionHash: row.source_tx_hash,
     payoutTransactionHash: row.payout_tx_hash,
@@ -299,7 +349,7 @@ async function findAccount(
 async function findConversion(
   dynamicUserId: string,
   conversionId: string
-): Promise<ConversionRow> {
+): Promise<{ conversion: ConversionRow; walletAddress: string }> {
   if (
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
       conversionId
@@ -311,9 +361,11 @@ async function findConversion(
     );
   }
 
-  const result = await database.query<ConversionRow>(
+  const result = await database.query<
+    ConversionRow & { embedded_wallet_address: string }
+  >(
     `
-      SELECT c.*
+      SELECT c.*, a.embedded_wallet_address
       FROM conversions c
       JOIN accounts a ON a.id = c.account_id
       WHERE c.id = $1 AND a.dynamic_user_id = $2
@@ -321,16 +373,17 @@ async function findConversion(
     [conversionId, dynamicUserId]
   );
 
-  const conversion = result.rows[0];
+  const row = result.rows[0];
 
-  if (!conversion) {
+  if (!row) {
     throw new ConversionError(
       'Conversion not found',
       404
     );
   }
 
-  return conversion;
+  const { embedded_wallet_address: walletAddress, ...conversion } = row;
+  return { conversion, walletAddress };
 }
 
 async function getReceipt(hash: Hex) {
@@ -460,16 +513,24 @@ async function settleSell(
       return conversion;
     }
 
-    const amount = BigInt(conversion.idr_amount);
+    const grossIdr = BigInt(conversion.idr_amount);
+    const taxRateBps = conversionTaxConfig.sellTaxBps;
+    const { taxAmountIdr } = calculateIdrTax(grossIdr, taxRateBps);
+    const taxType: ConversionTaxType | null =
+      taxRateBps > 0 ? 'PPH22_FINAL' : null;
     const ownerAvailable = BigInt(ownerWallet.available_balance);
     const userAvailable = BigInt(userWallet.available_balance);
 
     if (
-      ownerAvailable < amount ||
-      userAvailable + amount > maxPostgresBigint
+      ownerAvailable < grossIdr ||
+      userAvailable + grossIdr > maxPostgresBigint
     ) {
       return conversion;
     }
+
+    // Flow 2: principal conversion (gross IDR)
+    const ownerAvailableAfterPrincipal = ownerAvailable - grossIdr;
+    const userAvailableAfterPrincipal = userAvailable + grossIdr;
 
     await client.query(
       `
@@ -477,7 +538,7 @@ async function settleSell(
         SET available_balance = available_balance - $2, updated_at = NOW()
         WHERE id = $1
       `,
-      [ownerWallet.id, amount.toString()]
+      [ownerWallet.id, grossIdr.toString()]
     );
     await client.query(
       `
@@ -485,7 +546,7 @@ async function settleSell(
         SET available_balance = available_balance + $2, updated_at = NOW()
         WHERE id = $1
       `,
-      [userWallet.id, amount.toString()]
+      [userWallet.id, grossIdr.toString()]
     );
     await client.query(
       `
@@ -500,26 +561,76 @@ async function settleSell(
       [
         ownerWallet.id,
         conversion.id,
-        amount.toString(),
-        (ownerAvailable - amount).toString(),
+        grossIdr.toString(),
+        ownerAvailableAfterPrincipal.toString(),
         ownerWallet.reserved_balance,
         `conversion:${conversion.id}:owner-debit`,
         userWallet.id,
-        (userAvailable + amount).toString(),
+        userAvailableAfterPrincipal.toString(),
         userWallet.reserved_balance,
         `conversion:${conversion.id}:user-credit`
       ]
     );
 
+    // Flow 1: tax (user DEBIT -> OWNER CREDIT), separated from principal flow
+    if (taxAmountIdr > 0n) {
+      // shortcut: tax held in OWNER wallet, move to a TAX_PAYABLE wallet before real remittance
+      const userAvailableAfterTax =
+        userAvailableAfterPrincipal - taxAmountIdr;
+      const ownerAvailableAfterTax =
+        ownerAvailableAfterPrincipal + taxAmountIdr;
+
+      await client.query(
+        `
+          UPDATE idr_wallets
+          SET available_balance = available_balance - $2, updated_at = NOW()
+          WHERE id = $1
+        `,
+        [userWallet.id, taxAmountIdr.toString()]
+      );
+      await client.query(
+        `
+          UPDATE idr_wallets
+          SET available_balance = available_balance + $2, updated_at = NOW()
+          WHERE id = $1
+        `,
+        [ownerWallet.id, taxAmountIdr.toString()]
+      );
+      await client.query(
+        `
+          INSERT INTO idr_ledger_entries (
+            wallet_id, conversion_id, entry_type, amount,
+            available_balance_after, reserved_balance_after, reference_key
+          )
+          VALUES
+            ($1, $2, 'DEBIT', $3, $4, $5, $6),
+            ($7, $2, 'CREDIT', $3, $8, $9, $10)
+        `,
+        [
+          userWallet.id,
+          conversion.id,
+          taxAmountIdr.toString(),
+          userAvailableAfterTax.toString(),
+          userWallet.reserved_balance,
+          `conversion:${conversion.id}:tax-user-debit`,
+          ownerWallet.id,
+          ownerAvailableAfterTax.toString(),
+          ownerWallet.reserved_balance,
+          `conversion:${conversion.id}:tax-owner-credit`
+        ]
+      );
+    }
+
     const updated = await client.query<ConversionRow>(
       `
         UPDATE conversions
         SET status = 'COMPLETED', failure_reason = NULL,
+            tax_amount_idr = $2, tax_rate_bps = $3, tax_type = $4,
             completed_at = NOW(), updated_at = NOW()
         WHERE id = $1
         RETURNING *
       `,
-      [conversion.id]
+      [conversion.id, taxAmountIdr.toString(), taxRateBps, taxType]
     );
 
     return updated.rows[0];
@@ -772,20 +883,30 @@ async function reserveBuy(
       );
     }
 
+    const principalIdr = idrAmount;
+    const taxRateBps = conversionTaxConfig.buyTaxBps;
+    const { taxAmountIdr } = calculateIdrTax(principalIdr, taxRateBps);
+    const taxType: ConversionTaxType | null =
+      taxRateBps > 0 ? 'PPN' : null;
+    const totalReserveIdr = principalIdr + taxAmountIdr;
+
     const available = BigInt(wallet.available_balance);
     const reserved = BigInt(wallet.reserved_balance);
 
-    if (available < idrAmount) {
-      throw new ConversionError(
-        'Insufficient available IDR balance',
-        409
-      );
-    }
-
-    if (reserved + idrAmount > maxPostgresBigint) {
+    if (
+      totalReserveIdr > maxPostgresBigint ||
+      reserved + totalReserveIdr > maxPostgresBigint
+    ) {
       throw new ConversionError(
         'IDR reservation exceeds the supported balance',
         400
+      );
+    }
+
+    if (available < totalReserveIdr) {
+      throw new ConversionError(
+        'Insufficient available IDR balance',
+        409
       );
     }
 
@@ -794,20 +915,29 @@ async function reserveBuy(
       `
         INSERT INTO conversions (
           id, account_id, direction, idr_amount,
-          usdc_amount_atomic, rate_snapshot, status, idempotency_key
+          usdc_amount_atomic, rate_snapshot,
+          tax_amount_idr, tax_rate_bps, tax_type,
+          status, idempotency_key
         )
-        VALUES ($1, $2, 'IDR_TO_USDC', $3, $4, $5, 'PROCESSING', $6)
+        VALUES ($1, $2, 'IDR_TO_USDC', $3, $4, $5, $6, $7, $8, 'PROCESSING', $9)
         RETURNING *
       `,
       [
         conversionId,
         accountId,
-        idrAmount.toString(),
+        principalIdr.toString(),
         usdcAmount.toString(),
         rateSnapshot,
+        taxAmountIdr.toString(),
+        taxRateBps,
+        taxType,
         idempotencyKey
       ]
     );
+
+    // Flow 2: reserve principal
+    const availableAfterPrincipal = available - principalIdr;
+    const reservedAfterPrincipal = reserved + principalIdr;
 
     await client.query(
       `
@@ -817,7 +947,7 @@ async function reserveBuy(
             updated_at = NOW()
         WHERE id = $1
       `,
-      [wallet.id, idrAmount.toString()]
+      [wallet.id, principalIdr.toString()]
     );
     await client.query(
       `
@@ -830,12 +960,46 @@ async function reserveBuy(
       [
         wallet.id,
         conversionId,
-        idrAmount.toString(),
-        (available - idrAmount).toString(),
-        (reserved + idrAmount).toString(),
+        principalIdr.toString(),
+        availableAfterPrincipal.toString(),
+        reservedAfterPrincipal.toString(),
         `conversion:${conversionId}:reserve`
       ]
     );
+
+    // Flow 1: reserve tax (only when > 0)
+    if (taxAmountIdr > 0n) {
+      const availableAfterTax = availableAfterPrincipal - taxAmountIdr;
+      const reservedAfterTax = reservedAfterPrincipal + taxAmountIdr;
+
+      await client.query(
+        `
+          UPDATE idr_wallets
+          SET available_balance = available_balance - $2,
+              reserved_balance = reserved_balance + $2,
+              updated_at = NOW()
+          WHERE id = $1
+        `,
+        [wallet.id, taxAmountIdr.toString()]
+      );
+      await client.query(
+        `
+          INSERT INTO idr_ledger_entries (
+            wallet_id, conversion_id, entry_type, amount,
+            available_balance_after, reserved_balance_after, reference_key
+          )
+          VALUES ($1, $2, 'RESERVE', $3, $4, $5, $6)
+        `,
+        [
+          wallet.id,
+          conversionId,
+          taxAmountIdr.toString(),
+          availableAfterTax.toString(),
+          reservedAfterTax.toString(),
+          `conversion:${conversionId}:tax-reserve`
+        ]
+      );
+    }
 
     return { conversion: insert.rows[0], created: true };
   });
@@ -878,16 +1042,22 @@ async function releaseBuy(
       throw new Error('Conversion IDR wallet was not found');
     }
 
-    const amount = BigInt(conversion.idr_amount);
+    const principalIdr = BigInt(conversion.idr_amount);
+    const taxAmountIdr = BigInt(conversion.tax_amount_idr ?? '0');
+    const totalReleaseIdr = principalIdr + taxAmountIdr;
     const available = BigInt(wallet.available_balance);
     const reserved = BigInt(wallet.reserved_balance);
 
     if (
-      reserved < amount ||
-      available + amount > maxPostgresBigint
+      reserved < totalReleaseIdr ||
+      available + totalReleaseIdr > maxPostgresBigint
     ) {
       throw new Error('Conversion IDR reservation is inconsistent');
     }
+
+    // Flow 2: release principal
+    const availableAfterPrincipal = available + principalIdr;
+    const reservedAfterPrincipal = reserved - principalIdr;
 
     await client.query(
       `
@@ -897,7 +1067,7 @@ async function releaseBuy(
             updated_at = NOW()
         WHERE id = $1
       `,
-      [wallet.id, amount.toString()]
+      [wallet.id, principalIdr.toString()]
     );
     await client.query(
       `
@@ -910,12 +1080,46 @@ async function releaseBuy(
       [
         wallet.id,
         conversion.id,
-        amount.toString(),
-        (available + amount).toString(),
-        (reserved - amount).toString(),
+        principalIdr.toString(),
+        availableAfterPrincipal.toString(),
+        reservedAfterPrincipal.toString(),
         `conversion:${conversion.id}:release`
       ]
     );
+
+    // Flow 1: release tax (only when > 0)
+    if (taxAmountIdr > 0n) {
+      const availableAfterTax = availableAfterPrincipal + taxAmountIdr;
+      const reservedAfterTax = reservedAfterPrincipal - taxAmountIdr;
+
+      await client.query(
+        `
+          UPDATE idr_wallets
+          SET available_balance = available_balance + $2,
+              reserved_balance = reserved_balance - $2,
+              updated_at = NOW()
+          WHERE id = $1
+        `,
+        [wallet.id, taxAmountIdr.toString()]
+      );
+      await client.query(
+        `
+          INSERT INTO idr_ledger_entries (
+            wallet_id, conversion_id, entry_type, amount,
+            available_balance_after, reserved_balance_after, reference_key
+          )
+          VALUES ($1, $2, 'RELEASE', $3, $4, $5, $6)
+        `,
+        [
+          wallet.id,
+          conversion.id,
+          taxAmountIdr.toString(),
+          availableAfterTax.toString(),
+          reservedAfterTax.toString(),
+          `conversion:${conversion.id}:tax-release`
+        ]
+      );
+    }
 
     const updated = await client.query<ConversionRow>(
       `
@@ -1002,16 +1206,22 @@ async function completeBuy(
       );
     }
 
-    const amount = BigInt(conversion.idr_amount);
+    const principalIdr = BigInt(conversion.idr_amount);
+    const taxAmountIdr = BigInt(conversion.tax_amount_idr ?? '0');
+    const totalDebitIdr = principalIdr + taxAmountIdr;
     const userReserved = BigInt(userWallet.reserved_balance);
     const ownerAvailable = BigInt(ownerWallet.available_balance);
 
     if (
-      userReserved < amount ||
-      ownerAvailable + amount > maxPostgresBigint
+      userReserved < totalDebitIdr ||
+      ownerAvailable + totalDebitIdr > maxPostgresBigint
     ) {
       throw new Error('Conversion ledger balances are inconsistent');
     }
+
+    // Flow 2: principal conversion
+    const userReservedAfterPrincipal = userReserved - principalIdr;
+    const ownerAvailableAfterPrincipal = ownerAvailable + principalIdr;
 
     await client.query(
       `
@@ -1019,7 +1229,7 @@ async function completeBuy(
         SET reserved_balance = reserved_balance - $2, updated_at = NOW()
         WHERE id = $1
       `,
-      [userWallet.id, amount.toString()]
+      [userWallet.id, principalIdr.toString()]
     );
     await client.query(
       `
@@ -1027,7 +1237,7 @@ async function completeBuy(
         SET available_balance = available_balance + $2, updated_at = NOW()
         WHERE id = $1
       `,
-      [ownerWallet.id, amount.toString()]
+      [ownerWallet.id, principalIdr.toString()]
     );
     await client.query(
       `
@@ -1042,16 +1252,64 @@ async function completeBuy(
       [
         userWallet.id,
         conversion.id,
-        amount.toString(),
+        principalIdr.toString(),
         userWallet.available_balance,
-        (userReserved - amount).toString(),
+        userReservedAfterPrincipal.toString(),
         `conversion:${conversion.id}:user-debit`,
         ownerWallet.id,
-        (ownerAvailable + amount).toString(),
+        ownerAvailableAfterPrincipal.toString(),
         ownerWallet.reserved_balance,
         `conversion:${conversion.id}:owner-credit`
       ]
     );
+
+    // Flow 1: tax (user DEBIT -> OWNER CREDIT), separated from principal flow
+    if (taxAmountIdr > 0n) {
+      // shortcut: tax held in OWNER wallet, move to a TAX_PAYABLE wallet before real remittance
+      const userReservedAfterTax = userReservedAfterPrincipal - taxAmountIdr;
+      const ownerAvailableAfterTax =
+        ownerAvailableAfterPrincipal + taxAmountIdr;
+
+      await client.query(
+        `
+          UPDATE idr_wallets
+          SET reserved_balance = reserved_balance - $2, updated_at = NOW()
+          WHERE id = $1
+        `,
+        [userWallet.id, taxAmountIdr.toString()]
+      );
+      await client.query(
+        `
+          UPDATE idr_wallets
+          SET available_balance = available_balance + $2, updated_at = NOW()
+          WHERE id = $1
+        `,
+        [ownerWallet.id, taxAmountIdr.toString()]
+      );
+      await client.query(
+        `
+          INSERT INTO idr_ledger_entries (
+            wallet_id, conversion_id, entry_type, amount,
+            available_balance_after, reserved_balance_after, reference_key
+          )
+          VALUES
+            ($1, $2, 'DEBIT', $3, $4, $5, $6),
+            ($7, $2, 'CREDIT', $3, $8, $9, $10)
+        `,
+        [
+          userWallet.id,
+          conversion.id,
+          taxAmountIdr.toString(),
+          userWallet.available_balance,
+          userReservedAfterTax.toString(),
+          `conversion:${conversion.id}:tax-user-debit`,
+          ownerWallet.id,
+          ownerAvailableAfterTax.toString(),
+          ownerWallet.reserved_balance,
+          `conversion:${conversion.id}:tax-owner-credit`
+        ]
+      );
+    }
 
     const updated = await client.query<ConversionRow>(
       `
@@ -1507,22 +1765,45 @@ export async function getConversionStatus(
   dynamicUserId: string,
   conversionId: string
 ): Promise<ConversionResponse> {
-  const conversion = await findConversion(
+  const { conversion, walletAddress } = await findConversion(
     dynamicUserId,
     conversionId
   );
-  const account = await findAccount(dynamicUserId);
 
   const reconciled =
     conversion.direction === 'USDC_TO_IDR'
-      ? await reconcileSell(
-          conversion,
-          account.embedded_wallet_address
-        )
-      : await reconcileBuy(
-          conversion,
-          account.embedded_wallet_address
-        );
+      ? await reconcileSell(conversion, walletAddress)
+      : await reconcileBuy(conversion, walletAddress);
 
   return toResponse(reconciled);
+}
+
+export async function listConversions(
+  dynamicUserId: string,
+  rawLimit?: string
+): Promise<ConversionResponse[]> {
+  let limit: number;
+  try {
+    limit = parseHistoryLimit(rawLimit);
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : 'Limit must be an integer between 1 and 100';
+    throw new ConversionError(message, 400);
+  }
+
+  const result = await database.query<ConversionRow>(
+    `
+      SELECT c.*
+      FROM conversions c
+      JOIN accounts a ON a.id = c.account_id
+      WHERE a.dynamic_user_id = $1
+      ORDER BY c.created_at DESC
+      LIMIT $2
+    `,
+    [dynamicUserId, limit]
+  );
+
+  return result.rows.map(toResponse);
 }

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { INDORAXX_CONFIG } from '@indoraxx/shared';
 import type { PoolClient } from 'pg';
 import type { DynamicIdentity } from '../auth/dynamic.js';
-import { inTransaction } from './client.js';
+import { database, inTransaction } from './client.js';
 
 export interface SynchronizedAccount {
   id: string;
@@ -232,6 +232,30 @@ export async function synchronizeAccount(
     throw new Error('A valid embedded EVM wallet address is required');
   }
 
+  const existing = await getAccountWallet(identity.dynamicUserId);
+  if (existing) {
+    if (
+      existing.walletAddress.toLowerCase() !==
+      rawWalletAddress.toLowerCase()
+    ) {
+      throw new Error(
+        'Authenticated account is already linked to a different wallet'
+      );
+    }
+
+    const expectedRole =
+      process.env.OWNER_DYNAMIC_USER_ID?.trim() === identity.dynamicUserId
+        ? 'OWNER'
+        : existing.role;
+
+    if (
+      existing.email === identity.email &&
+      existing.role === expectedRole
+    ) {
+      return existing;
+    }
+  }
+
   return inTransaction(async (client) => {
     const account = await lockOrCreateAccount(
       client,
@@ -248,43 +272,40 @@ export async function synchronizeAccount(
 export async function getAccountWallet(
   dynamicUserId: string
 ): Promise<SynchronizedAccount | null> {
-  return inTransaction(async (client) => {
-    const result = await client.query<
-      AccountRow & {
-        wallet_id: string;
-        available_balance: string;
-        reserved_balance: string;
-      }
-    >(
-      `
-        SELECT
-          a.id,
-          a.dynamic_user_id,
-          a.email,
-          a.role,
-          a.embedded_wallet_address,
-          a.created_at,
-          w.id AS wallet_id,
-          w.available_balance,
-          w.reserved_balance
-        FROM accounts a
-        JOIN idr_wallets w ON w.account_id = a.id
-        WHERE a.dynamic_user_id = $1
-        FOR SHARE
-      `,
-      [dynamicUserId]
-    );
-
-    const row = result.rows[0];
-
-    if (!row) {
-      return null;
+  const result = await database.query<
+    AccountRow & {
+      wallet_id: string;
+      available_balance: string;
+      reserved_balance: string;
     }
+  >(
+    `
+      SELECT
+        a.id,
+        a.dynamic_user_id,
+        a.email,
+        a.role,
+        a.embedded_wallet_address,
+        a.created_at,
+        w.id AS wallet_id,
+        w.available_balance,
+        w.reserved_balance
+      FROM accounts a
+      JOIN idr_wallets w ON w.account_id = a.id
+      WHERE a.dynamic_user_id = $1
+    `,
+    [dynamicUserId]
+  );
 
-    return mapAccount(row, {
-      id: row.wallet_id,
-      available_balance: row.available_balance,
-      reserved_balance: row.reserved_balance
-    });
+  const row = result.rows[0];
+
+  if (!row) {
+    return null;
+  }
+
+  return mapAccount(row, {
+    id: row.wallet_id,
+    available_balance: row.available_balance,
+    reserved_balance: row.reserved_balance
   });
 }
