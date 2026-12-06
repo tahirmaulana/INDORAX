@@ -115,6 +115,8 @@ app.get('/api/config', async (context) => {
         rates.usdc.sourceOpenTime,
       feeRate:
         INDORAXX_CONFIG.conversion.feeRate,
+      buyTaxBps: conversionConfig.buyTaxBps,
+      sellTaxBps: conversionConfig.sellTaxBps,
       treasuryWalletAddress:
         conversionConfig.treasuryWalletAddress
     }
@@ -469,8 +471,10 @@ app.get('/api/wallet/onchain', async (context) => {
       );
     }
 
+    const force = context.req.query('refresh') === '1';
     const balances = await readOnchainBalances(
-      account.walletAddress
+      account.walletAddress,
+      { force }
     );
 
     const rates = getMarketRates();

@@ -10,10 +10,10 @@ import {
 } from '../auth/api';
 import {
   filterConversions,
-  formatHistoryIdr,
   formatHistoryRate,
   formatHistoryUsdc,
   getConversionTxHash,
+  getHistoryIdrBreakdown,
   shortenTxHash,
   type HistoryFilter
 } from './historyFormat';
@@ -52,6 +52,8 @@ function getStatusClass(status: ConversionRecord['status']): string {
 
 export function HistoryPage() {
   const { user, primaryWallet } = useDynamicContext();
+  const isAuthenticated = Boolean(user);
+  const walletAddress = primaryWallet?.address ?? null;
   const [records, setRecords] = useState<ConversionRecord[]>([]);
   const [filter, setFilter] = useState<HistoryFilter>('ALL');
   const [loading, setLoading] = useState(true);
@@ -62,7 +64,7 @@ export function HistoryPage() {
   useEffect(() => {
     let cancelled = false;
 
-    if (!user || !primaryWallet?.address) {
+    if (!isAuthenticated || !walletAddress) {
       setRecords([]);
       setLoading(false);
       setErrorMessage(null);
@@ -72,7 +74,7 @@ export function HistoryPage() {
     setLoading(true);
     setErrorMessage(null);
 
-    void synchronizeAuthenticatedAccount(primaryWallet.address)
+    void synchronizeAuthenticatedAccount(walletAddress)
       .then(() => fetchConversionHistory())
       .then((conversions) => {
         if (!cancelled) {
@@ -97,7 +99,7 @@ export function HistoryPage() {
     return () => {
       cancelled = true;
     };
-  }, [primaryWallet?.address, user]);
+  }, [isAuthenticated, walletAddress]);
 
   async function handleRefresh(): Promise<void> {
     if (!user || !primaryWallet?.address || refreshing) {
@@ -252,6 +254,7 @@ export function HistoryPage() {
                 const isBuy = row.direction === 'IDR_TO_USDC';
                 const isPending =
                   row.status === 'PENDING' || row.status === 'PROCESSING';
+                const idrBreakdown = getHistoryIdrBreakdown(row);
 
                 return (
                   <tr key={row.id}>
@@ -268,7 +271,26 @@ export function HistoryPage() {
                         {isBuy ? 'Beli USDC' : 'Jual USDC'}
                       </span>
                     </td>
-                    <td>{formatHistoryIdr(row.idrAmount)}</td>
+                    <td>
+                      {idrBreakdown === null ? (
+                        'Menunggu konfirmasi'
+                      ) : (
+                        <div className="history-idr-breakdown">
+                          <div className="history-idr-row">
+                            <span>{idrBreakdown.grossLabel}</span>
+                            <span>{idrBreakdown.grossFormatted}</span>
+                          </div>
+                          <div className="history-idr-row history-idr-tax">
+                            <span>{idrBreakdown.taxLabel}</span>
+                            <span>{idrBreakdown.taxFormatted}</span>
+                          </div>
+                          <div className="history-idr-row history-idr-net">
+                            <span>{idrBreakdown.netLabel}</span>
+                            <strong>{idrBreakdown.netFormatted}</strong>
+                          </div>
+                        </div>
+                      )}
+                    </td>
                     <td>{formatHistoryUsdc(row.usdcAmountAtomic, decimals)}</td>
                     <td>{formatHistoryRate(row.rateSnapshot)}</td>
                     <td>

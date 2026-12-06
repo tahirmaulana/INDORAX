@@ -14,6 +14,8 @@ import {
 export function AccountPage() {
   const { user, primaryWallet, sdkHasLoaded, handleLogOut } =
     useDynamicContext();
+  const isAuthenticated = Boolean(user);
+  const walletAddress = primaryWallet?.address ?? null;
   const {
     delegatedAccessEnabled,
     getWalletsDelegatedStatus,
@@ -27,14 +29,13 @@ export function AccountPage() {
   useEffect(() => {
     let cancelled = false;
 
-    if (!user || !primaryWallet?.address) {
+    if (!isAuthenticated || !walletAddress) {
       setAccount(null);
       setApiError(null);
       return;
     }
 
-    setAccount(null);
-    void synchronizeAuthenticatedAccount(primaryWallet.address)
+    void synchronizeAuthenticatedAccount(walletAddress)
       .then((result) => {
         if (!cancelled) {
           setAccount(result);
@@ -52,7 +53,7 @@ export function AccountPage() {
     return () => {
       cancelled = true;
     };
-  }, [primaryWallet?.address, user]);
+  }, [isAuthenticated, walletAddress]);
 
   useEffect(() => {
     if (

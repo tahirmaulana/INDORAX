@@ -18,30 +18,33 @@ export function dedupeInFlight<T>(
 
 export function createTtlLoader<T>(
   ttlMs: number,
-  loader: () => Promise<T>,
+  loader: (force?: boolean) => Promise<T>,
   now: () => number = () => Date.now()
-): () => Promise<T> {
+): (force?: boolean) => Promise<T> {
   let cached: { value: T; expiresAt: number } | null = null;
   let inFlight: Promise<T> | null = null;
 
-  return () => {
-    if (cached && now() < cached.expiresAt) {
+  return (force = false) => {
+    if (!force && cached && now() < cached.expiresAt) {
       return Promise.resolve(cached.value);
     }
 
-    if (inFlight) {
+    if (!force && inFlight) {
       return inFlight;
     }
 
-    inFlight = loader()
+    const promise = loader(force)
       .then((value) => {
         cached = { value, expiresAt: now() + ttlMs };
         return value;
       })
       .finally(() => {
-        inFlight = null;
+        if (inFlight === promise) {
+          inFlight = null;
+        }
       });
 
-    return inFlight;
+    inFlight = promise;
+    return promise;
   };
 }

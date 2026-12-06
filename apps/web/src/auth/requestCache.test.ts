@@ -85,3 +85,25 @@ test('createTtlLoader caches resolved values until TTL expires and skips errors'
   assert.equal(refreshed.rate, 3);
   assert.equal(calls, 3);
 });
+
+test('createTtlLoader force parameter bypasses cached TTL value and forwards force flag', async () => {
+  let time = 1000;
+  let calls = 0;
+  const seenForce: boolean[] = [];
+
+  const load = createTtlLoader(
+    15_000,
+    async (force = false) => {
+      calls += 1;
+      seenForce.push(force);
+      return { calls, force };
+    },
+    () => time
+  );
+
+  assert.deepEqual(await load(), { calls: 1, force: false });
+  assert.deepEqual(await load(), { calls: 1, force: false });
+  assert.deepEqual(await load(true), { calls: 2, force: true });
+  assert.deepEqual(await load(), { calls: 2, force: true });
+  assert.deepEqual(seenForce, [false, true]);
+});

@@ -38,6 +38,8 @@ const navClass = ({ isActive }: { isActive: boolean }) =>
 
 export function App() {
   const { user, primaryWallet, handleLogOut } = useDynamicContext();
+  const isAuthenticated = Boolean(user);
+  const walletAddress = primaryWallet?.address ?? null;
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [bannerVisible, setBannerVisible] = useState(true);
@@ -80,13 +82,13 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
 
-    if (!user || !primaryWallet?.address) {
+    if (!isAuthenticated || !walletAddress) {
       setSidebarIdrAvailable(0);
       setSidebarUsdcBalance(0);
       return;
     }
 
-    void synchronizeAuthenticatedAccount(primaryWallet.address)
+    void synchronizeAuthenticatedAccount(walletAddress)
       .then(async (profile) => {
         if (cancelled) {
           return;
@@ -109,7 +111,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [primaryWallet?.address, user]);
+  }, [isAuthenticated, walletAddress]);
 
   useEffect(() => {
     function handleOutsideClick(event: MouseEvent) {

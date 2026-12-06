@@ -31,6 +31,8 @@ function formatToken(value: string, maximumFractionDigits = 6): string {
 
 export function WalletPage() {
   const { user, primaryWallet } = useDynamicContext();
+  const isAuthenticated = Boolean(user);
+  const walletAddress = primaryWallet?.address ?? null;
 
   const [profile, setProfile] =
     useState<SynchronizedProfile | null>(null);
@@ -47,7 +49,7 @@ export function WalletPage() {
   useEffect(() => {
     let cancelled = false;
 
-    if (!user || !primaryWallet?.address) {
+    if (!isAuthenticated || !walletAddress) {
       setProfile(null);
       setOnchain(null);
       setSyncError(null);
@@ -65,7 +67,7 @@ export function WalletPage() {
         // Fall back to default rate if config fetch fails.
       });
 
-    void synchronizeAuthenticatedAccount(primaryWallet.address)
+    void synchronizeAuthenticatedAccount(walletAddress)
       .then(async (synchronizedProfile) => {
         if (cancelled) {
           return;
@@ -83,7 +85,6 @@ export function WalletPage() {
           }
         } catch (error: unknown) {
           if (!cancelled) {
-            setOnchain(null);
             setChainError(
               error instanceof Error
                 ? error.message
@@ -107,7 +108,7 @@ export function WalletPage() {
     return () => {
       cancelled = true;
     };
-  }, [primaryWallet?.address, user]);
+  }, [isAuthenticated, walletAddress]);
 
   const idrAvailable = profile?.idrAvailable ?? 0;
   const idrReserved = profile?.idrReserved ?? 0;

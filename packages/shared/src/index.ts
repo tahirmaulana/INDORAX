@@ -50,6 +50,9 @@ export interface ConversionRecord {
   usdcAtomic: string;
   rateSnapshot: number;
   feeAmount: number;
+  taxAmountIdr: string;
+  taxRateBps: number;
+  taxType: string | null;
   status: ConversionStatus;
   transactionHash: string | null;
   failureReason: string | null;

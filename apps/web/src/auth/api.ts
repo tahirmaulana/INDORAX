@@ -50,6 +50,8 @@ export interface ApiConfig {
     snapshotAt: string;
     sourceOpenTime: number;
     feeRate: number;
+    buyTaxBps: number;
+    sellTaxBps: number;
     treasuryWalletAddress: string | null;
   };
 }
@@ -70,6 +72,9 @@ export interface ConversionRecord {
   idrAmount: string | null;
   usdcAmountAtomic: string | null;
   rateSnapshot: string;
+  taxAmountIdr: string;
+  taxRateBps: number;
+  taxType: string | null;
   status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
   sourceTransactionHash: string | null;
   payoutTransactionHash: string | null;
@@ -115,7 +120,20 @@ async function authenticatedRequest<T>(
 }
 
 const inFlightSyncRequests = new Map<string, Promise<SynchronizedProfile>>();
-const inFlightBalanceRequests = new Map<string, Promise<OnchainBalances>>();
+
+const loadOnchainBalances = createTtlLoader(
+  15_000,
+  async (force = false): Promise<OnchainBalances> => {
+    const path = force
+      ? '/api/wallet/onchain?refresh=1'
+      : '/api/wallet/onchain';
+    const body = await authenticatedRequest<{
+      balances: OnchainBalances;
+    }>(path);
+
+    return body.balances;
+  }
+);
 
 const loadApiConfig = createTtlLoader(15_000, async (): Promise<ApiConfig> => {
   const response = await fetch(`${apiUrl}/api/config`);
@@ -173,14 +191,10 @@ export function synchronizeAuthenticatedAccount(
   );
 }
 
-export function fetchOnchainBalances(): Promise<OnchainBalances> {
-  return dedupeInFlight(inFlightBalanceRequests, 'onchain', async () => {
-    const body = await authenticatedRequest<{
-      balances: OnchainBalances;
-    }>('/api/wallet/onchain');
-
-    return body.balances;
-  });
+export function fetchOnchainBalances(
+  force = false
+): Promise<OnchainBalances> {
+  return loadOnchainBalances(force);
 }
 
 export async function submitSellConversion(
