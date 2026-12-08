@@ -130,6 +130,19 @@ export function parsePendingConversionOperation(
   };
 }
 
+export const DEFAULT_QUOTE_LOCK_SECONDS = 60;
+
+export function getQuoteLockRemainingSeconds(
+  expiresAtMs: number,
+  nowMs: number
+): number {
+  if (expiresAtMs <= nowMs) {
+    return 0;
+  }
+
+  return Math.ceil((expiresAtMs - nowMs) / 1_000);
+}
+
 export async function pollConversionUntilTerminal(
   initial: ConversionRecord,
   fetchStatus: (

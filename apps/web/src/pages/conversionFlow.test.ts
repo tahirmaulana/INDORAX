@@ -4,6 +4,7 @@ import type {
   ConversionRecord
 } from '../auth/api';
 import {
+  getQuoteLockRemainingSeconds,
   parsePendingConversionOperation,
   pollConversionUntilTerminal
 } from './conversionFlow.js';
@@ -142,3 +143,12 @@ test(
     assert.equal(calls, 2);
   }
 );
+
+test('calculates quote-lock remaining seconds accurately', () => {
+  assert.equal(getQuoteLockRemainingSeconds(60_000, 0), 60);
+  assert.equal(getQuoteLockRemainingSeconds(60_000, 1), 60);
+  assert.equal(getQuoteLockRemainingSeconds(60_000, 21_000), 39);
+  assert.equal(getQuoteLockRemainingSeconds(60_000, 59_500), 1);
+  assert.equal(getQuoteLockRemainingSeconds(60_000, 60_000), 0);
+  assert.equal(getQuoteLockRemainingSeconds(60_000, 75_000), 0);
+});

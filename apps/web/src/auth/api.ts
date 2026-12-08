@@ -52,6 +52,7 @@ export interface ApiConfig {
     feeRate: number;
     buyTaxBps: number;
     sellTaxBps: number;
+    quoteLockSeconds?: number;
     treasuryWalletAddress: string | null;
   };
 }
@@ -84,6 +85,17 @@ export interface ConversionRecord {
   completedAt: string | null;
 }
 
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
 async function authenticatedRequest<T>(
   path: string,
   init?: RequestInit
@@ -108,11 +120,14 @@ async function authenticatedRequest<T>(
 
   const body = (await response.json().catch(() => ({}))) as {
     error?: string;
+    code?: string;
   };
 
   if (!response.ok) {
-    throw new Error(
-      body.error ?? `Request failed (${response.status})`
+    throw new ApiError(
+      body.error ?? `Request failed (${response.status})`,
+      response.status,
+      body.code
     );
   }
 
@@ -150,8 +165,8 @@ const loadApiConfig = createTtlLoader(15_000, async (): Promise<ApiConfig> => {
   return body as ApiConfig;
 });
 
-export function fetchApiConfig(): Promise<ApiConfig> {
-  return loadApiConfig();
+export function fetchApiConfig(force = false): Promise<ApiConfig> {
+  return loadApiConfig(force);
 }
 
 export async function fetchAuthenticatedAccount():

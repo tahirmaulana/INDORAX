@@ -23,6 +23,7 @@ import {
 } from './conversions/service.js';
 import {
   getMarketRates,
+  QUOTE_LOCK_SECONDS,
   startMarketRates,
   stopMarketRates
 } from './rates/tokocrypto.js';
@@ -117,6 +118,7 @@ app.get('/api/config', async (context) => {
         INDORAXX_CONFIG.conversion.feeRate,
       buyTaxBps: conversionConfig.buyTaxBps,
       sellTaxBps: conversionConfig.sellTaxBps,
+      quoteLockSeconds: QUOTE_LOCK_SECONDS,
       treasuryWalletAddress:
         conversionConfig.treasuryWalletAddress
     }
@@ -310,7 +312,7 @@ app.post('/api/conversions/sell', async (context) => {
   } catch (error) {
     if (error instanceof ConversionError) {
       return context.json(
-        { error: error.message },
+        { error: error.message, code: error.code },
         error.statusCode
       );
     }
@@ -361,7 +363,7 @@ app.post('/api/conversions/buy', async (context) => {
   } catch (error) {
     if (error instanceof ConversionError) {
       return context.json(
-        { error: error.message },
+        { error: error.message, code: error.code },
         error.statusCode
       );
     }
@@ -398,7 +400,7 @@ app.get('/api/conversions', async (context) => {
   } catch (error) {
     if (error instanceof ConversionError) {
       return context.json(
-        { error: error.message },
+        { error: error.message, code: error.code },
         error.statusCode
       );
     }
@@ -441,7 +443,7 @@ app.get('/api/conversions/:conversionId', async (context) => {
   } catch (error) {
     if (error instanceof ConversionError) {
       return context.json(
-        { error: error.message },
+        { error: error.message, code: error.code },
         error.statusCode
       );
     }

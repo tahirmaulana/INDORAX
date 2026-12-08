@@ -132,7 +132,8 @@ export interface ConversionResponse {
 export class ConversionError extends Error {
   constructor(
     message: string,
-    readonly statusCode: 400 | 404 | 409 | 503
+    readonly statusCode: 400 | 404 | 409 | 503,
+    readonly code?: 'QUOTE_REJECTED'
   ) {
     super(message);
     this.name = 'ConversionError';
@@ -1374,6 +1375,26 @@ async function reconcileBuy(
   return completeBuy(conversion.id);
 }
 
+// QUOTE_REJECTED tells the client the request was refused before any
+// balance moved, so a pending buy can be dropped safely.
+function requireQuote(
+  rawRateSnapshot: unknown,
+  rawSnapshotAt: unknown,
+  atMs?: number
+) {
+  try {
+    return requirePublishedUsdcSnapshot(rawRateSnapshot, rawSnapshotAt, atMs);
+  } catch (error) {
+    throw new ConversionError(
+      error instanceof Error
+        ? error.message
+        : 'Invalid USDC rate snapshot',
+      409,
+      'QUOTE_REJECTED'
+    );
+  }
+}
+
 export async function beginSell(
   dynamicUserId: string,
   transactionHash: unknown,
@@ -1381,25 +1402,52 @@ export async function beginSell(
   rawSnapshotAt: unknown
 ): Promise<ConversionResponse> {
   const hash = requireTransactionHash(transactionHash);
-
-  let publishedSnapshot;
-
-  try {
-    publishedSnapshot =
-      requirePublishedUsdcSnapshot(
-        rawRateSnapshot,
-        rawSnapshotAt
-      );
-  } catch (error) {
-    throw new ConversionError(
-      error instanceof Error
-        ? error.message
-        : 'Invalid USDC rate snapshot',
-      409
-    );
-  }
   const account = await findAccount(dynamicUserId);
   const accountId = account.id;
+
+  // A retry of an accepted sell must reach its conversion even after the
+  // quote lock has ended, so look it up before judging the rate.
+  const prior = await database.query<ConversionRow>(
+    `
+      SELECT *
+      FROM conversions
+      WHERE LOWER(source_tx_hash) = LOWER($1)
+      LIMIT 1
+    `,
+    [hash]
+  );
+
+  if (prior.rows[0]) {
+    if (prior.rows[0].account_id !== accountId) {
+      throw new ConversionError(
+        'This transaction hash is already associated with another account',
+        409
+      );
+    }
+
+    return toResponse(
+      await reconcileSell(prior.rows[0], account.embedded_wallet_address)
+    );
+  }
+
+  // The user's USDC is already on-chain here, so judge the quote lock at the
+  // block time of their transfer, not at request time: a late or retried POST
+  // must still settle at the rate that was locked when the USDC was sent.
+  // Not mined yet means it was sent just now, so the request time is used.
+  const receipt = await getReceipt(hash);
+  const sentAtMs = receipt
+    ? Number(
+        (await opSepoliaClient.getBlock({
+          blockNumber: receipt.blockNumber
+        })).timestamp
+      ) * 1_000
+    : Date.now();
+
+  const publishedSnapshot = requireQuote(
+    rawRateSnapshot,
+    rawSnapshotAt,
+    sentAtMs
+  );
 
   const insert = await database.query<ConversionRow>(
     `
@@ -1459,37 +1507,8 @@ export async function beginBuy(
   rawRateSnapshot: unknown,
   rawSnapshotAt: unknown
 ): Promise<ConversionResponse> {
-  let publishedSnapshot;
-
-  try {
-    publishedSnapshot =
-      requirePublishedUsdcSnapshot(
-        rawRateSnapshot,
-        rawSnapshotAt
-      );
-  } catch (error) {
-    throw new ConversionError(
-      error instanceof Error
-        ? error.message
-        : 'Invalid USDC rate snapshot',
-      409
-    );
-  }
-
   const idrAmount =
     parseIdrAmount(rawIdrAmount);
-
-  const usdcAmount = idrToUsdcAtomic(
-    idrAmount,
-    BigInt(publishedSnapshot.rate)
-  );
-
-  if (usdcAmount <= 0n) {
-    throw new ConversionError(
-      'IDR amount is too small to receive USDC',
-      400
-    );
-  }
 
   if (
     !idempotencyKeyValue ||
@@ -1505,6 +1524,8 @@ export async function beginBuy(
   const account = await findAccount(dynamicUserId);
   const accountId = account.id;
 
+  // A retry of an accepted buy must reach its conversion even after the
+  // quote lock has ended, so look it up before judging the rate.
   const existing = await findBuyConversionByKey(
     accountId,
     idempotencyKeyValue
@@ -1515,7 +1536,7 @@ export async function beginBuy(
       existing.idr_amount !==
         idrAmount.toString() ||
       existing.rate_snapshot !==
-        publishedSnapshot.rate.toString()
+        String(rawRateSnapshot)
     ) {
       throw new ConversionError(
         'Idempotency key was already used for a different amount or rate',
@@ -1525,6 +1546,23 @@ export async function beginBuy(
 
     return toResponse(
       await reconcileBuy(existing, account.embedded_wallet_address)
+    );
+  }
+
+  const publishedSnapshot = requireQuote(
+    rawRateSnapshot,
+    rawSnapshotAt
+  );
+
+  const usdcAmount = idrToUsdcAtomic(
+    idrAmount,
+    BigInt(publishedSnapshot.rate)
+  );
+
+  if (usdcAmount <= 0n) {
+    throw new ConversionError(
+      'IDR amount is too small to receive USDC',
+      400
     );
   }
 

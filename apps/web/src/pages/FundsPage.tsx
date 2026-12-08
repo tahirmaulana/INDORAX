@@ -7,6 +7,7 @@ import {
   type Address,
 } from 'viem';
 import {
+  ApiError,
   fetchApiConfig,
   fetchConversionStatus,
   fetchOnchainBalances,
@@ -19,6 +20,8 @@ import {
   type SynchronizedProfile
 } from '../auth/api';
 import {
+  DEFAULT_QUOTE_LOCK_SECONDS,
+  getQuoteLockRemainingSeconds,
   parsePendingConversionOperation,
   pollConversionUntilTerminal,
   type PendingConversionOperation
@@ -44,6 +47,12 @@ interface StepResult {
   success: boolean;
   title: string;
   detail: string;
+}
+
+interface LockedQuote {
+  rateSnapshot: number;
+  snapshotAt: string;
+  expiresAtMs: number;
 }
 
 const erc20TransferAbi = [
@@ -196,6 +205,11 @@ export function FundsPage() {
   const [sellResult, setSellResult] = useState<StepResult | null>(null);
   const [buyNotice, setBuyNotice] = useState('');
   const [sellNotice, setSellNotice] = useState('');
+  const [buyLockedQuote, setBuyLockedQuote] = useState<LockedQuote | null>(null);
+  const [sellLockedQuote, setSellLockedQuote] = useState<LockedQuote | null>(null);
+  const [refreshingQuoteDirection, setRefreshingQuoteDirection] =
+    useState<Direction | null>(null);
+  const [quoteNowMs, setQuoteNowMs] = useState(() => Date.now());
 
   const pendingStorageKey = `indorax:pending-conversion:v1:${
     walletAddress?.toLowerCase() ?? 'guest'
@@ -354,6 +368,21 @@ export function FundsPage() {
   }, [isAuthenticated, pendingStorageKey, walletAddress]);
 
   useEffect(() => {
+    if (buyLockedQuote === null && sellLockedQuote === null) {
+      return;
+    }
+
+    setQuoteNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setQuoteNowMs(Date.now());
+    }, 1_000);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [buyLockedQuote, sellLockedQuote]);
+
+  useEffect(() => {
     if (!isAuthenticated || !walletAddress || processing) {
       return;
     }
@@ -423,11 +452,60 @@ export function FundsPage() {
   const decimals =
     apiConfig?.token.decimals ?? INDORAXX_CONFIG.token.decimals;
   const scale = 10n ** BigInt(decimals);
-  const rate = BigInt(
-    pendingOperation?.rateSnapshot ??
+  const quoteLockSeconds =
+    apiConfig?.conversion.quoteLockSeconds ?? DEFAULT_QUOTE_LOCK_SECONDS;
+  const liveRate = BigInt(
     apiConfig?.conversion.idrPerUsdc ??
     INDORAXX_CONFIG.conversion.idrPerUsdc
   );
+  const buyRate = BigInt(
+    pendingOperation?.direction === 'BUY'
+      ? pendingOperation.rateSnapshot
+      : buyStep === 2 && buyLockedQuote !== null
+        ? buyLockedQuote.rateSnapshot
+        : apiConfig?.conversion.idrPerUsdc ??
+          INDORAXX_CONFIG.conversion.idrPerUsdc
+  );
+  const sellRate = BigInt(
+    pendingOperation?.direction === 'SELL'
+      ? pendingOperation.rateSnapshot
+      : sellStep === 2 && sellLockedQuote !== null
+        ? sellLockedQuote.rateSnapshot
+        : apiConfig?.conversion.idrPerUsdc ??
+          INDORAXX_CONFIG.conversion.idrPerUsdc
+  );
+
+  const buyLockRemainingSeconds =
+    buyLockedQuote === null
+      ? 0
+      : getQuoteLockRemainingSeconds(buyLockedQuote.expiresAtMs, quoteNowMs);
+  const buyLockExpired =
+    buyStep === 2 &&
+    pendingOperation?.direction !== 'BUY' &&
+    buyLockedQuote !== null &&
+    buyLockRemainingSeconds === 0;
+  const buyMarketRateChanged =
+    buyStep === 2 &&
+    pendingOperation?.direction !== 'BUY' &&
+    buyLockedQuote !== null &&
+    apiConfig !== null &&
+    apiConfig.conversion.idrPerUsdc !== buyLockedQuote.rateSnapshot;
+
+  const sellLockRemainingSeconds =
+    sellLockedQuote === null
+      ? 0
+      : getQuoteLockRemainingSeconds(sellLockedQuote.expiresAtMs, quoteNowMs);
+  const sellLockExpired =
+    sellStep === 2 &&
+    pendingOperation?.direction !== 'SELL' &&
+    sellLockedQuote !== null &&
+    sellLockRemainingSeconds === 0;
+  const sellMarketRateChanged =
+    sellStep === 2 &&
+    pendingOperation?.direction !== 'SELL' &&
+    sellLockedQuote !== null &&
+    apiConfig !== null &&
+    apiConfig.conversion.idrPerUsdc !== sellLockedQuote.rateSnapshot;
 
   const idrBalance = profile
     ? BigInt(Math.trunc(profile.idrAvailable))
@@ -445,13 +523,13 @@ export function FundsPage() {
       ? null
       : estimateBuyBreakdown(parsedBuyAmount, buyTaxBps);
   const buyReceiveAmount =
-    parsedBuyAmount === null ? null : (parsedBuyAmount * scale) / rate;
+    parsedBuyAmount === null ? null : (parsedBuyAmount * scale) / buyRate;
   const buyEnoughBalance =
     buyBreakdown !== null && buyBreakdown.totalIdr <= idrBalance;
 
   const parsedSellAmount = parseUsdcInput(sellAmount, decimals);
   const sellGrossIdr =
-    parsedSellAmount === null ? null : (parsedSellAmount * rate) / scale;
+    parsedSellAmount === null ? null : (parsedSellAmount * sellRate) / scale;
   const sellBreakdown =
     sellGrossIdr === null
       ? null
@@ -464,10 +542,56 @@ export function FundsPage() {
     Boolean(user && primaryWallet?.address && apiConfig && profile) &&
     !loading;
 
+  function createLockedQuote(config: ApiConfig): LockedQuote {
+    const lockSeconds =
+      config.conversion.quoteLockSeconds ?? DEFAULT_QUOTE_LOCK_SECONDS;
+    return {
+      rateSnapshot: config.conversion.idrPerUsdc,
+      snapshotAt: config.conversion.snapshotAt,
+      expiresAtMs: Date.now() + lockSeconds * 1_000
+    };
+  }
+
+  // Always lock a freshly fetched snapshot: the API's lock window starts when
+  // a snapshot is superseded, so a cached one would expire before the countdown.
+  async function handleRefreshLockedQuote(direction: Direction): Promise<boolean> {
+    if (processing || refreshingQuoteDirection !== null) {
+      return false;
+    }
+
+    const setNotice = direction === 'BUY' ? setBuyNotice : setSellNotice;
+    const setLockedQuote =
+      direction === 'BUY' ? setBuyLockedQuote : setSellLockedQuote;
+
+    setRefreshingQuoteDirection(direction);
+    setNotice('');
+
+    try {
+      const freshConfig = await fetchApiConfig(true);
+      setApiConfig(freshConfig);
+      setLockedQuote(createLockedQuote(freshConfig));
+      setQuoteNowMs(Date.now());
+      return true;
+    } catch (error: unknown) {
+      setNotice(
+        error instanceof Error
+          ? error.message
+          : 'Gagal memperbarui kurs terbaru.'
+      );
+      return false;
+    } finally {
+      setRefreshingQuoteDirection(null);
+    }
+  }
+
   function handleContinueBuy(): void {
     setBuyNotice('');
     if (pendingOperation?.direction === 'BUY') {
       setBuyStep(2);
+      return;
+    }
+    if (!apiConfig) {
+      setBuyNotice('Kurs belum tersedia. Silakan coba beberapa saat lagi.');
       return;
     }
     if (parsedBuyAmount === null) {
@@ -482,13 +606,21 @@ export function FundsPage() {
       setBuyNotice('Jumlah terlalu kecil untuk rate saat ini.');
       return;
     }
-    setBuyStep(2);
+    void handleRefreshLockedQuote('BUY').then((locked) => {
+      if (locked) {
+        setBuyStep(2);
+      }
+    });
   }
 
   function handleContinueSell(): void {
     setSellNotice('');
     if (pendingOperation?.direction === 'SELL') {
       setSellStep(2);
+      return;
+    }
+    if (!apiConfig) {
+      setSellNotice('Kurs belum tersedia. Silakan coba beberapa saat lagi.');
       return;
     }
     if (parsedSellAmount === null) {
@@ -503,7 +635,11 @@ export function FundsPage() {
       setSellNotice('Jumlah terlalu kecil untuk rate saat ini.');
       return;
     }
-    setSellStep(2);
+    void handleRefreshLockedQuote('SELL').then((locked) => {
+      if (locked) {
+        setSellStep(2);
+      }
+    });
   }
 
   async function executeConversion(direction: Direction): Promise<void> {
@@ -512,6 +648,8 @@ export function FundsPage() {
     const setNotice = isBuy ? setBuyNotice : setSellNotice;
     const setStep = isBuy ? setBuyStep : setSellStep;
     const setResult = isBuy ? setBuyResult : setSellResult;
+    const lockedQuote = isBuy ? buyLockedQuote : sellLockedQuote;
+    const setLockedQuote = isBuy ? setBuyLockedQuote : setSellLockedQuote;
 
     if (!accountReady || !primaryWallet || !apiConfig || processing) {
       setNotice('Akun atau koneksi API belum siap. Silakan coba beberapa saat lagi.');
@@ -523,10 +661,23 @@ export function FundsPage() {
       return;
     }
 
+    const existingPending =
+      pendingOperation?.direction === direction ? pendingOperation : null;
+
+    if (
+      !existingPending &&
+      lockedQuote !== null &&
+      getQuoteLockRemainingSeconds(lockedQuote.expiresAtMs, Date.now()) === 0
+    ) {
+      setNotice('Kunci kurs sudah habis. Klik Perbarui Kurs untuk melanjutkan.');
+      return;
+    }
+
     setProcessingDirection(direction);
     setNotice('');
     setTransactionModal({ phase: 'loading' });
     let recoveryWarning = '';
+    let submittedOperation: PendingConversionOperation | null = null;
 
     function savePendingOperation(
       operation: PendingConversionOperation | null
@@ -568,8 +719,10 @@ export function FundsPage() {
           operation = {
             direction: 'BUY',
             amount: parsedAmount.toString(),
-            rateSnapshot: apiConfig.conversion.idrPerUsdc,
-            snapshotAt: apiConfig.conversion.snapshotAt,
+            rateSnapshot:
+              lockedQuote?.rateSnapshot ?? apiConfig.conversion.idrPerUsdc,
+            snapshotAt:
+              lockedQuote?.snapshotAt ?? apiConfig.conversion.snapshotAt,
             idempotencyKey: `buy:${window.crypto.randomUUID()}`
           };
           savePendingOperation(operation);
@@ -608,8 +761,10 @@ export function FundsPage() {
           operation = {
             direction: 'SELL',
             amount: formatUsdcForWallet(parsedAmount, decimals),
-            rateSnapshot: apiConfig.conversion.idrPerUsdc,
-            snapshotAt: apiConfig.conversion.snapshotAt,
+            rateSnapshot:
+              lockedQuote?.rateSnapshot ?? apiConfig.conversion.idrPerUsdc,
+            snapshotAt:
+              lockedQuote?.snapshotAt ?? apiConfig.conversion.snapshotAt,
             transactionHash
           };
           savePendingOperation(operation);
@@ -621,6 +776,7 @@ export function FundsPage() {
       }
 
       let activeOperation: PendingConversionOperation = operation;
+      submittedOperation = activeOperation;
       let conversion: ConversionRecord;
 
       if (activeOperation.conversionId) {
@@ -704,6 +860,7 @@ export function FundsPage() {
           title: isSuccess ? 'Transaksi Berhasil' : 'Transaksi Gagal',
           detail: `${finalMessage}${recoveryWarning}`
         });
+        setLockedQuote(null);
         setStep(3);
 
         try {
@@ -724,10 +881,32 @@ export function FundsPage() {
         setStep(3);
       }
     } catch (error: unknown) {
-      const errorMessage =
+      let errorMessage =
         error instanceof Error
           ? error.message
           : 'Konversi gagal dikirim.';
+
+      if (
+        error instanceof ApiError &&
+        error.code === 'QUOTE_REJECTED' &&
+        submittedOperation !== null &&
+        !submittedOperation.conversionId
+      ) {
+        if (isBuy) {
+          // The API refuses a stale quote before reserving any IDR, and a buy it
+          // already accepted is found by its idempotency key first, so this
+          // pending buy never moved money: drop it so the user is not stuck.
+          persistPendingOperation(null);
+          setLockedQuote(null);
+          errorMessage =
+            'Kurs sudah kedaluwarsa sehingga transaksi tidak diproses. Silakan ulangi dengan kurs terbaru.';
+        } else {
+          // USDC is already on-chain: keep the pending sell so it can be retried.
+          errorMessage =
+            `USDC sudah terkirim (tx ${submittedOperation.transactionHash ?? '-'}), tetapi kurs tidak dapat diverifikasi server. Simpan hash ini dan hubungi admin.`;
+        }
+      }
+
       setNotice(`${errorMessage}${recoveryWarning}`);
       setResult({
         success: false,
@@ -879,7 +1058,7 @@ export function FundsPage() {
                     <span className="trade-form-label">Harga 1 USDC:</span>
                     <div className="trade-form-value trade-rate-desc">
                       Harga akan dikalkulasi sesuai rate saat order dipasang (1 USDC ={' '}
-                      <strong>{rate.toLocaleString('id-ID')} IDR</strong>, biaya 0%). Klik
+                      <strong>{liveRate.toLocaleString('id-ID')} IDR</strong>, biaya 0%). Klik
                       &quot;Lanjutkan&quot; untuk mendapatkan konfirmasi estimasi.
                       {buyBreakdown !== null &&
                         buyReceiveAmount !== null &&
@@ -947,6 +1126,30 @@ export function FundsPage() {
 
               {buyStep === 2 && (
                 <div className="trade-confirm-box">
+                  {pendingOperation?.direction !== 'BUY' &&
+                    buyLockedQuote !== null && (
+                      <div
+                        className={
+                          buyLockExpired
+                            ? 'trade-lock-banner trade-lock-banner-expired'
+                            : 'trade-lock-banner'
+                        }
+                        role="status"
+                      >
+                        <div>
+                          {buyLockExpired
+                            ? `Kunci kurs ${quoteLockSeconds} detik sudah habis. Perbarui kurs untuk melanjutkan.`
+                            : `Kurs terkunci selama ${buyLockRemainingSeconds} detik`}
+                        </div>
+                        {!buyLockExpired && buyMarketRateChanged && apiConfig && (
+                          <div className="trade-lock-market-note">
+                            Kurs pasar terbaru: 1 USDC ={' '}
+                            {apiConfig.conversion.idrPerUsdc.toLocaleString('id-ID')}{' '}
+                            IDR (transaksi tetap memakai kurs terkunci).
+                          </div>
+                        )}
+                      </div>
+                    )}
                   <div className="trade-confirm-row">
                     <span>Pokok Rupiah</span>
                     <strong>
@@ -957,7 +1160,7 @@ export function FundsPage() {
                   </div>
                   <div className="trade-confirm-row">
                     <span>Rate</span>
-                    <strong>1 USDC = {rate.toLocaleString('id-ID')} IDR</strong>
+                    <strong>1 USDC = {buyRate.toLocaleString('id-ID')} IDR</strong>
                   </div>
                   <div className="trade-confirm-row">
                     <span>Biaya Transaksi</span>
@@ -1027,12 +1230,14 @@ export function FundsPage() {
                 <button
                   type="button"
                   className="indodax-btn-primary"
-                  disabled={processing}
+                  disabled={processing || refreshingQuoteDirection !== null}
                   onClick={handleContinueBuy}
                 >
                   {pendingOperation?.direction === 'BUY'
                     ? 'Cek Konversi'
-                    : 'Lanjutkan'}
+                    : refreshingQuoteDirection === 'BUY'
+                      ? 'Memuat kurs...'
+                      : 'Lanjutkan'}
                 </button>
               )}
 
@@ -1044,21 +1249,37 @@ export function FundsPage() {
                     disabled={processing}
                     onClick={() => {
                       setBuyStep(1);
+                      setBuyLockedQuote(null);
                       setBuyNotice('');
                     }}
                   >
                     Kembali
                   </button>
-                  <button
-                    type="button"
-                    className="indodax-btn-primary"
-                    disabled={!accountReady || processing}
-                    onClick={() => void executeConversion('BUY')}
-                  >
-                    {processingDirection === 'BUY'
-                      ? 'Memproses...'
-                      : 'Konfirmasi Beli'}
-                  </button>
+                  {buyLockExpired ? (
+                    <button
+                      type="button"
+                      className="indodax-btn-primary"
+                      disabled={
+                        processing || refreshingQuoteDirection !== null
+                      }
+                      onClick={() => void handleRefreshLockedQuote('BUY')}
+                    >
+                      {refreshingQuoteDirection === 'BUY'
+                        ? 'Memperbarui...'
+                        : 'Perbarui Kurs'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="indodax-btn-primary"
+                      disabled={!accountReady || processing}
+                      onClick={() => void executeConversion('BUY')}
+                    >
+                      {processingDirection === 'BUY'
+                        ? 'Memproses...'
+                        : 'Konfirmasi Beli'}
+                    </button>
+                  )}
                 </>
               )}
 
@@ -1143,7 +1364,7 @@ export function FundsPage() {
                     <span className="trade-form-label">Harga 1 USDC:</span>
                     <div className="trade-form-value trade-rate-desc">
                       Harga akan dikalkulasi sesuai rate saat order dipasang (1 USDC ={' '}
-                      <strong>{rate.toLocaleString('id-ID')} IDR</strong>, biaya 0%). Klik
+                      <strong>{liveRate.toLocaleString('id-ID')} IDR</strong>, biaya 0%). Klik
                       &quot;Lanjutkan&quot; untuk mendapatkan konfirmasi estimasi.
                       {sellBreakdown !== null && sellBreakdown.grossIdr > 0n && (
                         <div className="trade-estimate-pill">
@@ -1201,6 +1422,34 @@ export function FundsPage() {
 
               {sellStep === 2 && (
                 <div className="trade-confirm-box">
+                  {pendingOperation?.direction !== 'SELL' &&
+                    sellLockedQuote !== null && (
+                      <div
+                        className={
+                          sellLockExpired
+                            ? 'trade-lock-banner trade-lock-banner-expired'
+                            : 'trade-lock-banner'
+                        }
+                        role="status"
+                      >
+                        <div>
+                          {sellLockExpired
+                            ? `Kunci kurs ${quoteLockSeconds} detik sudah habis. Perbarui kurs untuk melanjutkan.`
+                            : `Kurs terkunci selama ${sellLockRemainingSeconds} detik`}
+                        </div>
+                        {!sellLockExpired &&
+                          sellMarketRateChanged &&
+                          apiConfig && (
+                            <div className="trade-lock-market-note">
+                              Kurs pasar terbaru: 1 USDC ={' '}
+                              {apiConfig.conversion.idrPerUsdc.toLocaleString(
+                                'id-ID'
+                              )}{' '}
+                              IDR (transaksi tetap memakai kurs terkunci).
+                            </div>
+                          )}
+                      </div>
+                    )}
                   <div className="trade-confirm-row">
                     <span>Jumlah USDC</span>
                     <strong>
@@ -1211,7 +1460,7 @@ export function FundsPage() {
                   </div>
                   <div className="trade-confirm-row">
                     <span>Rate</span>
-                    <strong>1 USDC = {rate.toLocaleString('id-ID')} IDR</strong>
+                    <strong>1 USDC = {sellRate.toLocaleString('id-ID')} IDR</strong>
                   </div>
                   <div className="trade-confirm-row">
                     <span>Biaya Transaksi</span>
@@ -1281,12 +1530,14 @@ export function FundsPage() {
                 <button
                   type="button"
                   className="indodax-btn-primary"
-                  disabled={processing}
+                  disabled={processing || refreshingQuoteDirection !== null}
                   onClick={handleContinueSell}
                 >
                   {pendingOperation?.direction === 'SELL'
                     ? 'Cek Konversi'
-                    : 'Lanjutkan'}
+                    : refreshingQuoteDirection === 'SELL'
+                      ? 'Memuat kurs...'
+                      : 'Lanjutkan'}
                 </button>
               )}
 
@@ -1298,21 +1549,37 @@ export function FundsPage() {
                     disabled={processing}
                     onClick={() => {
                       setSellStep(1);
+                      setSellLockedQuote(null);
                       setSellNotice('');
                     }}
                   >
                     Kembali
                   </button>
-                  <button
-                    type="button"
-                    className="indodax-btn-primary"
-                    disabled={!accountReady || onchain === null || processing}
-                    onClick={() => void executeConversion('SELL')}
-                  >
-                    {processingDirection === 'SELL'
-                      ? 'Memproses...'
-                      : 'Konfirmasi Jual'}
-                  </button>
+                  {sellLockExpired ? (
+                    <button
+                      type="button"
+                      className="indodax-btn-primary"
+                      disabled={
+                        processing || refreshingQuoteDirection !== null
+                      }
+                      onClick={() => void handleRefreshLockedQuote('SELL')}
+                    >
+                      {refreshingQuoteDirection === 'SELL'
+                        ? 'Memperbarui...'
+                        : 'Perbarui Kurs'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="indodax-btn-primary"
+                      disabled={!accountReady || onchain === null || processing}
+                      onClick={() => void executeConversion('SELL')}
+                    >
+                      {processingDirection === 'SELL'
+                        ? 'Memproses...'
+                        : 'Konfirmasi Jual'}
+                    </button>
+                  )}
                 </>
               )}
 

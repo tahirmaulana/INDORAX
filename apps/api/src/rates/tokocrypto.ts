@@ -1,5 +1,7 @@
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 const MAX_PUBLISHED_USDC_SNAPSHOTS = 24;
+export const QUOTE_LOCK_SECONDS = 60;
+export const QUOTE_LOCK_TTL_MS = QUOTE_LOCK_SECONDS * 1_000;
 
 type MarketSymbol = 'USDCIDR' | 'ETHIDR';
 
@@ -8,6 +10,11 @@ export interface RateSnapshot {
   rate: number;
   snapshotAt: string;
   sourceOpenTime: number;
+}
+
+export interface PublishedSnapshotEntry {
+  snapshot: RateSnapshot;
+  supersededAtMs: number | null;
 }
 
 const endpoints: Record<MarketSymbol, string> = {
@@ -21,7 +28,7 @@ const currentSnapshots =
   new Map<MarketSymbol, RateSnapshot>();
 
 const publishedUsdcSnapshots =
-  new Map<string, RateSnapshot>();
+  new Map<string, PublishedSnapshotEntry>();
 
 let refreshTimer: NodeJS.Timeout | null = null;
 let refreshPromise: Promise<void> | null = null;
@@ -95,15 +102,26 @@ async function fetchSnapshot(
 }
 
 export function recordPublishedSnapshot(
-  map: Map<string, RateSnapshot>,
+  map: Map<string, PublishedSnapshotEntry>,
   snapshot: RateSnapshot,
-  maxEntries = MAX_PUBLISHED_USDC_SNAPSHOTS
+  maxEntries = MAX_PUBLISHED_USDC_SNAPSHOTS,
+  nowMs = Date.now()
 ): void {
   const key = `${snapshot.snapshotAt}:${snapshot.rate}`;
+
+  for (const [existingKey, entry] of map.entries()) {
+    if (existingKey !== key && entry.supersededAtMs === null) {
+      entry.supersededAtMs = nowMs;
+    }
+  }
+
   if (map.has(key)) {
     map.delete(key);
   }
-  map.set(key, snapshot);
+  map.set(key, {
+    snapshot,
+    supersededAtMs: null
+  });
 
   while (map.size > maxEntries) {
     const oldestKey = map.keys().next().value;
@@ -175,9 +193,12 @@ export function getMarketRates(): {
   return { usdc, eth };
 }
 
-export function requirePublishedUsdcSnapshot(
+export function resolveValidPublishedSnapshot(
+  map: ReadonlyMap<string, PublishedSnapshotEntry>,
   rawRate: unknown,
-  rawSnapshotAt: unknown
+  rawSnapshotAt: unknown,
+  nowMs = Date.now(),
+  lockTtlMs = QUOTE_LOCK_TTL_MS
 ): RateSnapshot {
   if (
     typeof rawRate !== 'number' ||
@@ -190,15 +211,35 @@ export function requirePublishedUsdcSnapshot(
     );
   }
 
-  const snapshot = publishedUsdcSnapshots.get(
-    `${rawSnapshotAt}:${rawRate}`
-  );
+  const entry = map.get(`${rawSnapshotAt}:${rawRate}`);
 
-  if (!snapshot) {
+  if (!entry) {
     throw new Error(
       'The USDC rate snapshot was not published by this API runtime'
     );
   }
 
-  return snapshot;
+  if (
+    entry.supersededAtMs !== null &&
+    nowMs - entry.supersededAtMs > lockTtlMs
+  ) {
+    throw new Error(
+      'The locked USDC rate has expired. Please refresh the rate and try again.'
+    );
+  }
+
+  return entry.snapshot;
+}
+
+export function requirePublishedUsdcSnapshot(
+  rawRate: unknown,
+  rawSnapshotAt: unknown,
+  atMs = Date.now()
+): RateSnapshot {
+  return resolveValidPublishedSnapshot(
+    publishedUsdcSnapshots,
+    rawRate,
+    rawSnapshotAt,
+    atMs
+  );
 }
