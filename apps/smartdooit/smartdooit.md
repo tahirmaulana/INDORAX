@@ -12,6 +12,8 @@ SmartDooit memiliki halaman Crypto Pay, kontrak adapter, API service, dan connec
 - `api/src/session.ts` mengenkripsi token provider sebagai sesi adapter AES-256-GCM.
 - `api/src/config.ts` memvalidasi konfigurasi proses API.
 - `api/src/index.ts` menjalankan server API mandiri.
+- `api/src/worker.ts` menyediakan entry point Cloudflare Workers.
+- `api/wrangler.jsonc` mengatur nama Worker, runtime compatibility, dan variabel produksi.
 - `api/src/providers/indorax.ts` meneruskan riwayat dan transaksi Crypto Pay ke API Indorax.
 - `api/src/providers/xopay.ts` meneruskan operasi ke endpoint XoPay.
 
@@ -120,8 +122,11 @@ Sebelum menjalankan versi API yang menyimpan asal transaksi, terapkan migration 
 
 ### Frontend dan deployment
 
-- Frontend menggunakan `VITE_SMARTDOOIT_API_URL`; set nilainya pada environment frontend saat build.
-- API service menggunakan variabel dari `api/.env.example`; di Railway set nilainya pada service SmartDooit API.
+- API produksi berjalan di Cloudflare Worker `smartdooit`: `https://smartdooit.maulanataheer.workers.dev`.
+- URL API frontend adalah `https://smartdooit.maulanataheer.workers.dev/api`.
+- `api/wrangler.jsonc` menetapkan upstream XoPay/Indorax dan origin frontend produksi.
+- `SMARTDOOIT_INTERNAL_API_KEY` serta `SMARTDOOIT_SESSION_ENCRYPTION_KEY` disimpan sebagai Cloudflare secret bindings; jangan masukkan nilainya ke file yang di-commit.
+- Frontend menggunakan `VITE_SMARTDOOIT_API_URL`; Dockerfile memberikan default ke URL Worker produksi tersebut, dan build arg dapat menggantinya untuk environment lain.
 - Dockerfile API: `apps/smartdooit/api/Dockerfile`, dengan build context root repository.
 - Dockerfile frontend meneruskan `VITE_SMARTDOOIT_API_URL` ke Vite build.
 - Atur `SMARTDOOIT_CORS_ORIGINS` ke origin frontend yang digunakan, termasuk `http://localhost:5173` untuk pengembangan lokal.

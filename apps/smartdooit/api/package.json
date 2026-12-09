@@ -7,7 +7,7 @@
     "dev": "node --env-file-if-exists=.env --watch --import tsx src/index.ts",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --import tsx --test src/session.test.ts src/app.test.ts",
+    "test": "node --import tsx --test src/session.test.ts src/app.test.ts src/worker.test.ts",
     "start": "node --env-file-if-exists=.env dist/index.js"
   },
   "dependencies": {

@@ -9,7 +9,7 @@ COPY packages ./packages
 RUN npm ci
 
 ARG VITE_API_URL
-ARG VITE_SMARTDOOIT_API_URL
+ARG VITE_SMARTDOOIT_API_URL=https://smartdooit.maulanataheer.workers.dev/api
 ARG VITE_DYNAMIC_ENVIRONMENT_ID
 
 RUN test -n "$VITE_API_URL" \

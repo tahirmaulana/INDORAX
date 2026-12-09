@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "smartdooit",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-09",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "vars": {
+    "XOPAY_API_BASE_URL": "https://xopay-tahir.up.railway.app/api",
+    "INDORAX_API_BASE_URL": "https://indorax-api.up.railway.app",
+    "SMARTDOOIT_CORS_ORIGINS": "https://indorax-tahir.up.railway.app"
+  }
+}
