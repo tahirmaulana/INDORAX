@@ -51,20 +51,12 @@ project token dari Railway. API berjalan di
 
 ## Pemindaian QR Crypto Pay
 
-Web menggunakan `@zxing/browser` untuk pemindaian melalui kamera browser.
-Aplikasi Expo di `apps/mobile` menggunakan `expo-camera` dan dapat dibuka dari
-web untuk memindai QR, lalu mengembalikan hasilnya ke Crypto Pay. Hasil scan
-hanya mengisi QR pada halaman web; pembayaran tidak dimulai otomatis.
-
-Origin callback default adalah
-`https://indorax-tahir.up.railway.app`. Untuk pengembangan lokal, salin
-`apps/mobile/.env.example` ke `apps/mobile/.env` dan atur
-`EXPO_PUBLIC_INDORAX_WEB_ORIGINS` ke origin web yang dapat dijangkau perangkat
-(misalnya alamat IP LAN komputer pada port Vite `5173`). Hanya origin yang
-terdaftar yang dapat menerima hasil scan. Jalankan web dan scanner dengan
-`pnpm run dev:web` dan `pnpm run dev:mobile`; untuk menguji deep link
-`indorax://`, jalankan build native dengan
-`pnpm --filter @indoraxx/mobile android` (atau `ios` di macOS), bukan Expo Go.
+Crypto Pay menampilkan tombol pemindai kamera saja. Setelah QR dipindai, API
+meminta XoPay memverifikasi QR dan mengambil nominal tetap serta identitas
+merchant sebelum membuat checkout. Halaman konfirmasi menampilkan nominal IDR
+dan jumlah USDC berdasarkan snapshot kurs aktif; PIN tetap dimasukkan di
+hosted checkout XoPay. QR dengan nominal bebas belum didukung karena alur ini
+tidak meminta nominal secara manual.
 
 ## Persiapan lokal
 

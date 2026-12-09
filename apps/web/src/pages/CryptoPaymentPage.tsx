@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDynamicContext } from '@dynamic-labs/sdk-react-core';
 import { BrowserQRCodeReader, type IScannerControls } from '@zxing/browser';
 import {
@@ -89,7 +89,17 @@ function isTerminal(payment: CryptoPaymentRecord): boolean {
 }
 
 function formatIdr(amount: number): string {
-  return `${amount.toLocaleString('id-ID')} IDR`;
+  return `Rp ${amount.toLocaleString('id-ID')}`;
+}
+
+function formatUsdcAtomic(amount: string): string {
+  const atomic = BigInt(amount);
+  const whole = (atomic / 1_000_000n).toLocaleString('id-ID');
+  const fraction = (atomic % 1_000_000n)
+    .toString()
+    .padStart(6, '0')
+    .replace(/0+$/, '');
+  return `${whole}${fraction ? `,${fraction}` : ''} USDC`;
 }
 
 function getErrorMessage(error: unknown): string {
@@ -111,7 +121,7 @@ function getCameraErrorMessage(error: unknown): string {
       return 'Kamera sedang digunakan aplikasi lain.';
     }
   }
-  return 'Kamera tidak dapat dibuka. Anda tetap bisa menempel payload QR secara manual.';
+  return 'Kamera tidak dapat dibuka. Periksa izin kamera lalu coba lagi.';
 }
 
 function getPendingLockHash(paymentId: string): string {
@@ -159,18 +169,41 @@ function buildFundingTerms(terms: Record<string, string>) {
 
 export function CryptoPaymentPage() {
   const { user, primaryWallet } = useDynamicContext();
-  const [qr, setQr] = useState('');
   const [cameraOpen, setCameraOpen] = useState(false);
-  const [amount, setAmount] = useState('');
   const [payment, setPayment] = useState<CryptoPaymentRecord | null>(null);
   const [pendingLockHash, setPendingLockHash] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [history, setHistory] = useState<CryptoPaymentRecord[]>([]);
   const pollingRef = useRef(false);
   const checkoutWindowRef = useRef<Window | null>(null);
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
   const scannerControlsRef = useRef<IScannerControls | null>(null);
+
+  const startCheckout = useCallback(async (qr: string): Promise<void> => {
+    if (!qr.trim()) {
+      setError('QR tidak valid.');
+      return;
+    }
+    if (!primaryWallet) {
+      setError('Hubungkan wallet Dynamic untuk melanjutkan Crypto Pay.');
+      return;
+    }
+
+    setBusy(true);
+    setCameraOpen(false);
+    setError('');
+    try {
+      const created = await createCryptoPayment(
+        { qr: qr.trim() },
+        crypto.randomUUID()
+      );
+      setPayment(created);
+    } catch (createError) {
+      setError(getErrorMessage(createError));
+    } finally {
+      setBusy(false);
+    }
+  }, [primaryWallet]);
 
   useEffect(() => {
     const currentUrl = new URL(window.location.href);
@@ -178,15 +211,38 @@ export function CryptoPaymentPage() {
     if (!scannedQr) {
       return;
     }
-    setQr(scannedQr);
-    setError('');
     currentUrl.searchParams.delete('cryptoPayQr');
     window.history.replaceState(
       window.history.state,
       '',
       `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`
     );
-  }, []);
+    void startCheckout(scannedQr);
+  }, [startCheckout]);
+
+  useEffect(() => {
+    if (!user) {
+      return;
+    }
+    let cancelled = false;
+    void fetchCryptoPaymentHistory()
+      .then((payments) => {
+        if (!cancelled) {
+          const pending = payments.find((item) => !isTerminal(item));
+          if (pending) {
+            setPayment(pending);
+          }
+        }
+      })
+      .catch((historyError: unknown) => {
+        if (!cancelled) {
+          setError(getErrorMessage(historyError));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   useEffect(() => {
     if (!cameraOpen || payment || !user) {
@@ -220,9 +276,9 @@ export function CryptoPaymentPage() {
             }
             scanControls.stop();
             controls?.stop();
-            setQr(scannedQr);
             setCameraOpen(false);
             setError('');
+            void startCheckout(scannedQr);
           }
         );
         scannerControlsRef.current = controls;
@@ -244,7 +300,7 @@ export function CryptoPaymentPage() {
       scannerControlsRef.current?.stop();
       scannerControlsRef.current = null;
     };
-  }, [cameraOpen, payment, user]);
+  }, [cameraOpen, payment, startCheckout, user]);
 
   useEffect(() => {
     if (!payment || !isTerminal(payment)) {
@@ -264,28 +320,6 @@ export function CryptoPaymentPage() {
     }
     setPendingLockHash(getPendingLockHash(payment.id));
   }, [payment?.id, payment?.status]);
-
-  useEffect(() => {
-    if (!user) {
-      return;
-    }
-    let cancelled = false;
-    void fetchCryptoPaymentHistory()
-      .then((payments) => {
-        if (cancelled) {
-          return;
-        }
-        setHistory(payments);
-        const pending = payments.find((item) => !isTerminal(item));
-        if (pending) {
-          setPayment(pending);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [user]);
 
   useEffect(() => {
     if (!payment || isTerminal(payment) || busy) {
@@ -319,38 +353,6 @@ export function CryptoPaymentPage() {
     };
   }, [payment?.id, payment?.status, busy]);
 
-  async function startCheckout(): Promise<void> {
-    const parsedAmount = Number(amount);
-    if (
-      !qr.trim() ||
-      !Number.isSafeInteger(parsedAmount) ||
-      parsedAmount <= 0 ||
-      !primaryWallet
-    ) {
-      setError('Masukkan QR XoPay, nominal IDR yang valid, dan hubungkan wallet Dynamic.');
-      return;
-    }
-
-    setBusy(true);
-    setCameraOpen(false);
-    setError('');
-    try {
-      const created = await createCryptoPayment(
-        {
-          qr: qr.trim(),
-          amount: parsedAmount
-        },
-        crypto.randomUUID()
-      );
-      setPayment(created);
-      setHistory((previous) => [created, ...previous.filter((item) => item.id !== created.id)]);
-    } catch (createError) {
-      setError(getErrorMessage(createError));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   function openHostedCheckout(url: string): void {
     const checkoutWindow = window.open('about:blank', '_blank');
     if (!checkoutWindow) {
@@ -360,14 +362,6 @@ export function CryptoPaymentPage() {
     checkoutWindow.opener = null;
     checkoutWindowRef.current = checkoutWindow;
     checkoutWindow.location.href = url;
-  }
-
-  function openNativeQrScanner(): void {
-    const returnUrl = new URL(window.location.href);
-    returnUrl.searchParams.delete('cryptoPayQr');
-    const scannerUrl = new URL('indorax://crypto-pay/scan');
-    scannerUrl.searchParams.set('returnUrl', returnUrl.toString());
-    window.location.assign(scannerUrl.toString());
   }
 
   async function performUsdcLock(): Promise<void> {
@@ -538,37 +532,22 @@ export function CryptoPaymentPage() {
   return (
     <section className="crypto-pay-page">
       <header className="crypto-pay-header">
-        <div>
-          <p className="crypto-pay-eyebrow">DOOIT · QR only</p>
-          <h1>Crypto Pay</h1>
-          <p>Bayar QR XoPay dengan USDC. PIN diproses langsung di hosted checkout XoPay.</p>
-        </div>
+        <h1>Crypto Pay</h1>
       </header>
 
       {!payment && (
         <div className="crypto-pay-card">
-          <label htmlFor="crypto-qr">QR XoPay merchant</label>
           {!cameraOpen ? (
-            <div className="crypto-pay-scanner-actions">
-              <button
-                type="button"
-                onClick={() => {
-                  setError('');
-                  setCameraOpen(true);
-                }}
-                disabled={busy}
-              >
-                Pindai QR dengan kamera
-              </button>
-              <button
-                className="crypto-pay-secondary"
-                type="button"
-                onClick={openNativeQrScanner}
-                disabled={busy}
-              >
-                Buka pemindai aplikasi INDORAX
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                setCameraOpen(true);
+              }}
+              disabled={busy}
+            >
+              {busy ? 'Memproses QR…' : 'Pindai QR dengan kamera'}
+            </button>
           ) : (
             <>
               <video
@@ -588,64 +567,68 @@ export function CryptoPaymentPage() {
               </button>
             </>
           )}
-          <textarea
-            id="crypto-qr"
-            rows={4}
-            value={qr}
-            onChange={(event) => setQr(event.target.value)}
-            placeholder="Atau tempel payload QR XoPay"
-            disabled={busy}
-          />
-          <p className="crypto-pay-note">
-            Arahkan kamera ke QR XoPay. Jika kamera tidak tersedia, tempel payload QR secara manual.
-          </p>
-          <label htmlFor="crypto-amount">Nominal (IDR)</label>
-          <input
-            id="crypto-amount"
-            type="number"
-            min="1"
-            step="1"
-            value={amount}
-            onChange={(event) => setAmount(event.target.value)}
-            placeholder="Contoh: 50000"
-            disabled={busy}
-          />
-          <p className="crypto-pay-note">
-            DASP menandatangani otorisasi protokol di server. Dynamic hanya meminta persetujuan dan konfirmasi transaksi lock USDC. Jangan masukkan PIN XoPay di halaman INDORAX.
-          </p>
-          <button type="button" onClick={() => void startCheckout()} disabled={busy}>
-            {busy ? 'Membuat checkout…' : 'Lanjutkan Crypto Pay'}
-          </button>
         </div>
       )}
 
       {payment && (
         <div className="crypto-pay-card">
-          <div className="crypto-pay-status">
-            <span>Status</span>
-            <strong>{statusLabels[payment.status]}</strong>
-          </div>
-          <dl>
-            <div><dt>Nominal merchant</dt><dd>{formatIdr(payment.amount)}</dd></div>
-            <div><dt>USDC yang dikunci</dt><dd>{payment.assetAmountAtomic} atomic USDC</dd></div>
-            {payment.paymentId && <div><dt>DOOIT payment</dt><dd>{payment.paymentId}</dd></div>}
-            {payment.lockTransactionHash && <div><dt>Lock receipt</dt><dd>{payment.lockTransactionHash}</dd></div>}
-          </dl>
+          {payment.status === 'CHECKOUT_PENDING' ? (
+            <section className="crypto-pay-confirmation">
+              <h2>Konfirmasi Pembayaran</h2>
+              <dl>
+                <div>
+                  <dt>Dari</dt>
+                  <dd>{user?.email ?? primaryWallet?.address ?? 'Wallet Dynamic'}</dd>
+                </div>
+                <div>
+                  <dt>Kepada</dt>
+                  <dd>
+                    <strong>{payment.merchant?.displayName ?? 'Merchant XoPay'}</strong>
+                    {payment.merchant?.username && (
+                      <span>@{payment.merchant.username}</span>
+                    )}
+                  </dd>
+                </div>
+                <div className="crypto-pay-confirmation-amount">
+                  <dt>Nominal</dt>
+                  <dd>{formatIdr(payment.amount)}</dd>
+                </div>
+                <div className="crypto-pay-confirmation-amount">
+                  <dt>USDC yang akan digunakan</dt>
+                  <dd>{formatUsdcAtomic(payment.assetAmountAtomic)}</dd>
+                </div>
+                <div>
+                  <dt>Kurs aktif</dt>
+                  <dd>
+                    1 USDC = {payment.rateIdrPerUsdc.toLocaleString('id-ID')} IDR
+                  </dd>
+                </div>
+              </dl>
+              {payment.checkoutUrl && (
+                <button
+                  className="crypto-pay-button"
+                  type="button"
+                  onClick={() => openHostedCheckout(payment.checkoutUrl!)}
+                >
+                  Bayar Sekarang
+                </button>
+              )}
+            </section>
+          ) : (
+            <>
+              <div className="crypto-pay-status">
+                <span>Status</span>
+                <strong>{statusLabels[payment.status]}</strong>
+              </div>
+              <dl>
+                <div><dt>Nominal merchant</dt><dd>{formatIdr(payment.amount)}</dd></div>
+                <div><dt>USDC yang digunakan</dt><dd>{formatUsdcAtomic(payment.assetAmountAtomic)}</dd></div>
+                {payment.paymentId && <div><dt>DOOIT payment</dt><dd>{payment.paymentId}</dd></div>}
+                {payment.lockTransactionHash && <div><dt>Lock receipt</dt><dd>{payment.lockTransactionHash}</dd></div>}
+              </dl>
+            </>
+          )}
 
-          {payment.checkoutUrl && payment.status === 'CHECKOUT_PENDING' && (
-            <button
-              className="crypto-pay-button"
-              type="button"
-              onClick={() => openHostedCheckout(payment.checkoutUrl!)}
-            >
-              Buka hosted checkout XoPay
-            </button>
-          )}
-          {payment.status === 'CHECKOUT_PENDING' && (
-            <p className="crypto-pay-note">
-              Masukkan PIN hanya pada halaman XoPay di atas. Status akan diperbarui otomatis setelah PIN terverifikasi.
-            </p>
-          )}
           {payment.status === 'LOCK_PENDING' && payment.fundingAuthorization && (
             <>
               <p className="crypto-pay-note">
@@ -691,23 +674,6 @@ export function CryptoPaymentPage() {
       )}
 
       {error && <p className="crypto-pay-error" role="alert">{error}</p>}
-
-      {history.length > 0 && !payment && (
-        <div className="crypto-pay-card">
-          <h2>Crypto Pay terbaru</h2>
-          {history.slice(0, 5).map((item) => (
-            <button
-              key={item.id}
-              className="crypto-pay-history"
-              type="button"
-              onClick={() => setPayment(item)}
-            >
-              <span>{formatIdr(item.amount)}</span>
-              <strong>{statusLabels[item.status]}</strong>
-            </button>
-          ))}
-        </div>
-      )}
     </section>
   );
 }

@@ -5,6 +5,14 @@ export interface XopayCryptoPayConfig {
   apiKey: string;
 }
 
+export interface XopayCryptoQrResolution {
+  amount: number;
+  merchant: {
+    username: string;
+    displayName: string;
+  };
+}
+
 export interface XopayCryptoCheckoutRequest {
   indoraxPaymentId: string;
   qr: string;
@@ -33,6 +41,10 @@ export interface XopayCryptoCheckout {
   paymentId: string | null;
   instructionExpiresAt: string;
   amount: number;
+  merchant?: {
+    username: string;
+    displayName: string;
+  };
   assetQuote: {
     assetReference: string;
     assetAmount: string;
@@ -52,9 +64,11 @@ export interface XopayCryptoCheckout {
 export class XopayCryptoPayError extends Error {
   constructor(
     public readonly code: string,
-    public readonly retryable: boolean
+    public readonly retryable: boolean,
+    public readonly statusCode?: number,
+    message = code
   ) {
-    super(code);
+    super(message);
   }
 }
 
@@ -97,7 +111,8 @@ function getCryptoPayConfig(): XopayCryptoPayConfig | null {
 async function requestXopay<T>(
   path: string,
   init: RequestInit,
-  fetcher: typeof fetch
+  fetcher: typeof fetch,
+  endpoint?: string
 ): Promise<T> {
   const config = getCryptoPayConfig();
   if (!config) {
@@ -108,7 +123,7 @@ async function requestXopay<T>(
   try {
     let response: Response;
     try {
-      response = await fetcher(`${config.url}${path}`, {
+      response = await fetcher(`${endpoint ?? config.url}${path}`, {
         ...init,
         headers: {
           Authorization: `Bearer ${config.apiKey}`,
@@ -126,7 +141,21 @@ async function requestXopay<T>(
         response.status === 425 ||
         response.status === 429 ||
         response.status >= 500;
-      throw new XopayCryptoPayError(`XOPAY_HTTP_${response.status}`, retryable);
+      let message = `XOPAY_HTTP_${response.status}`;
+      try {
+        const body = (await response.json()) as { error?: unknown };
+        if (typeof body.error === 'string') {
+          message = body.error;
+        }
+      } catch {
+        // Keep the HTTP status as the surfaced error when no JSON body exists.
+      }
+      throw new XopayCryptoPayError(
+        `XOPAY_HTTP_${response.status}`,
+        retryable,
+        response.status,
+        message
+      );
     }
     try {
       return (await response.json()) as T;
@@ -136,6 +165,36 @@ async function requestXopay<T>(
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export async function resolveXopayCryptoQr(
+  qr: string,
+  fetcher: typeof fetch = fetch
+): Promise<XopayCryptoQrResolution> {
+  const config = getCryptoPayConfig();
+  if (!config) {
+    throw new XopayCryptoPayError('XOPAY_CONFIGURATION_UNAVAILABLE', true);
+  }
+  const endpoint = new URL('/api/crypto-payments/resolve', config.url).toString();
+  const response = await requestXopay<Partial<XopayCryptoQrResolution>>(
+    '',
+    { method: 'POST', body: JSON.stringify({ qr }) },
+    fetcher,
+    endpoint
+  );
+  const amount = response.amount;
+  const merchant = response.merchant;
+  if (
+    typeof amount !== 'number' ||
+    !Number.isSafeInteger(amount) ||
+    amount <= 0 ||
+    !merchant ||
+    typeof merchant.username !== 'string' ||
+    typeof merchant.displayName !== 'string'
+  ) {
+    throw new XopayCryptoPayError('XOPAY_RESPONSE_MISMATCH', true);
+  }
+  return { amount, merchant };
 }
 
 export async function createXopayCryptoCheckout(

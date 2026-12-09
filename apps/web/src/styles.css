@@ -1786,19 +1786,6 @@ input:focus-visible {
   font-size: clamp(26px, 4vw, 36px);
 }
 
-.crypto-pay-header p {
-  margin: 0;
-  color: var(--muted);
-}
-
-.crypto-pay-header .crypto-pay-eyebrow {
-  color: var(--primary-dark);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
 .crypto-pay-card {
   display: grid;
   gap: 12px;
@@ -1839,16 +1826,6 @@ input:focus-visible {
   border-radius: 12px;
   background: #10202d;
   object-fit: cover;
-}
-
-.crypto-pay-scanner-actions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 8px;
-}
-
-.crypto-pay-scanner-actions button {
-  width: 100%;
 }
 
 .crypto-pay-card button,
@@ -1926,6 +1903,38 @@ input:focus-visible {
   font-weight: 600;
 }
 
+.crypto-pay-confirmation {
+  display: grid;
+  gap: 20px;
+}
+
+.crypto-pay-confirmation h2 {
+  margin: 0;
+  color: #172f42;
+  font-size: 24px;
+}
+
+.crypto-pay-confirmation dl > div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0 0 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.crypto-pay-confirmation dd span {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.crypto-pay-confirmation .crypto-pay-confirmation-amount dd {
+  color: var(--primary-dark);
+  font-size: 26px;
+  font-weight: 700;
+}
+
 .crypto-pay-success {
   margin: 0;
   color: #12804a;
@@ -1938,16 +1947,6 @@ input:focus-visible {
   overflow-wrap: anywhere;
 }
 
-.crypto-pay-history {
-  width: 100%;
-  justify-content: space-between !important;
-  gap: 12px;
-  border: 1px solid var(--border) !important;
-  background: white !important;
-  color: var(--text) !important;
-  text-align: left;
-}
-
 @media (max-width: 540px) {
   .crypto-pay-page {
     padding-top: 6px;
@@ -1955,11 +1954,6 @@ input:focus-visible {
 
   .crypto-pay-status {
     align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .crypto-pay-history {
-    align-items: flex-start !important;
     flex-direction: column;
   }
 }

@@ -923,10 +923,11 @@ app.post('/api/crypto-payments', async (context) => {
     }
     if (
       typeof body.qr !== 'string' ||
-      typeof body.amount !== 'number'
+      !body.qr.trim() ||
+      body.qr.length > 4096
     ) {
       return context.json(
-        { error: 'qr and amount are required' },
+        { error: 'A valid XoPay QR is required' },
         400
       );
     }
@@ -935,7 +936,6 @@ app.post('/api/crypto-payments', async (context) => {
       identity.email,
       {
         qr: body.qr,
-        amount: body.amount,
         idempotencyKey
       }
     );

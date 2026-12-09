@@ -109,6 +109,11 @@ export interface CryptoPaymentRecord {
   amount: number;
   currency: 'IDR';
   assetAmountAtomic: string;
+  rateIdrPerUsdc: number;
+  merchant: {
+    username: string;
+    displayName: string;
+  } | null;
   status:
     | 'CHECKOUT_PENDING'
     | 'AWAITING_LOCK'
@@ -390,7 +395,6 @@ export async function fetchDepositHistory(): Promise<DepositRecord[]> {
 export async function createCryptoPayment(
   input: {
     qr: string;
-    amount: number;
   },
   idempotencyKey: string
 ): Promise<CryptoPaymentRecord> {

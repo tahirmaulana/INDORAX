@@ -32,6 +32,8 @@ import {
   createXopayCryptoCheckout,
   getXopayCryptoCheckout,
   requestXopayCryptoPayout,
+  resolveXopayCryptoQr,
+  XopayCryptoPayError,
   type XopayCryptoCheckout
 } from './xopay-client.js';
 import {
@@ -83,7 +85,6 @@ export class CryptoPaymentError extends Error {
 
 export interface CreateCryptoPaymentInput {
   qr: string;
-  amount: number;
   idempotencyKey: string;
 }
 
@@ -96,6 +97,9 @@ function mapCryptoPayment(
     amount: Number(BigInt(row.fiat_amount)),
     currency: 'IDR',
     assetAmountAtomic: row.asset_amount,
+    rateIdrPerUsdc:
+      Number(BigInt(row.rate_numerator)) / Number(BigInt(row.rate_denominator)),
+    merchant: checkout?.merchant ?? null,
     status: row.status,
     checkoutUrl: row.checkout_url,
     paymentId: row.dooit_payment_id,
@@ -163,12 +167,28 @@ export async function createCryptoPayment(
   if (!email) {
     throw new CryptoPaymentError(409, 'A verified account email is required for Crypto Pay');
   }
-  if (
-    !Number.isSafeInteger(input.amount) ||
-    input.amount <= 0 ||
-    !process.env.DOOIT_ASSET_REFERENCE?.trim()
-  ) {
-    throw new CryptoPaymentError(400, 'Invalid amount or DOOIT asset reference');
+  if (!input.qr.trim() || input.qr.length > 4096) {
+    throw new CryptoPaymentError(400, 'A valid XoPay QR is required');
+  }
+  if (!process.env.DOOIT_ASSET_REFERENCE?.trim()) {
+    throw new CryptoPaymentError(503, 'DOOIT asset reference is not configured');
+  }
+
+  let amount: number;
+  try {
+    ({ amount } = await resolveXopayCryptoQr(input.qr));
+  } catch (error) {
+    if (error instanceof XopayCryptoPayError) {
+      const statusCode = error.statusCode === 410 ? 409 : error.statusCode;
+      if (statusCode === 400 || statusCode === 404 || statusCode === 409) {
+        throw new CryptoPaymentError(statusCode, error.message);
+      }
+    }
+    throw error;
+  }
+
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    throw new CryptoPaymentError(400, 'XoPay returned an invalid QR amount');
   }
   const paymentSigner = cryptoDaspConfiguration().paymentSignerAddress;
 
@@ -200,7 +220,7 @@ export async function createCryptoPayment(
   }
 
   const rateSnapshot = getMarketRates().usdc;
-  const assetAmount = getAssetAmount(input.amount, rateSnapshot.rate);
+  const assetAmount = getAssetAmount(amount, rateSnapshot.rate);
   const nowSeconds = Math.floor(Date.now() / 1000);
   const rate = {
     numerator: String(rateSnapshot.rate),
@@ -222,7 +242,7 @@ export async function createCryptoPayment(
       const replay = existing.rows[0];
       if (
         replay.merchant_qr !== input.qr ||
-        BigInt(replay.fiat_amount) !== BigInt(input.amount)
+        BigInt(replay.fiat_amount) !== BigInt(amount)
       ) {
         throw new CryptoPaymentError(409, 'Idempotency-Key was already used with different Crypto Pay details');
       }
@@ -246,7 +266,7 @@ export async function createCryptoPayment(
         email,
         input.idempotencyKey,
         input.qr,
-        input.amount,
+        amount,
         assetAmount,
         rate.numerator,
         rate.denominator,
