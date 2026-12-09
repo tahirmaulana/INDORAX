@@ -28,6 +28,39 @@ export interface CryptoPayConversionRecord {
   completedAt: string | null;
 }
 
+export interface CryptoPayConversionConfig {
+  network: {
+    name: string;
+    chainId: number;
+  };
+  token: {
+    symbol: string;
+    contractAddress: string;
+    decimals: number;
+  };
+  conversion: {
+    idrPerUsdc: number;
+    snapshotAt: string;
+    sourceOpenTime: number;
+    feeRate: number;
+    buyTaxBps: number;
+    sellTaxBps: number;
+    treasuryWalletAddress: string | null;
+  };
+}
+
+export interface CryptoPayOnchainBalances {
+  walletAddress: string;
+  network: string;
+  chainId: number;
+  usdcContractAddress: string;
+  usdcAtomic: string;
+  usdcFormatted: string;
+  ethWei: string;
+  ethFormatted: string;
+  blockNumber: string;
+}
+
 export interface CryptoPayPspRecord {
   id: string;
   origin: CryptoPayTransactionOrigin;
@@ -114,7 +147,8 @@ function clearToken(): void {
 async function request<T>(
   path: string,
   init: RequestInit = {},
-  token?: string
+  token?: string,
+  requireXopaySession = false
 ): Promise<T> {
   if (!apiBaseUrl) {
     throw new Error('VITE_SMARTDOOIT_API_URL belum dikonfigurasi.');
@@ -124,6 +158,16 @@ async function request<T>(
   headers.set('Content-Type', 'application/json');
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (requireXopaySession) {
+    const sessionToken = getToken();
+    if (!sessionToken) {
+      throw new CryptoPayApiError(
+        'Log in to XoPay before using CryptoPay conversion routes.',
+        401
+      );
+    }
+    headers.set('X-SmartDooit-Session', sessionToken);
   }
 
   let response: Response;
@@ -202,9 +246,64 @@ export const cryptoPayApi = {
     }>(
       `/conversions?limit=${encodeURIComponent(String(limit))}`,
       {},
-      dynamicAccessToken
+      dynamicAccessToken,
+      true
     );
     return result.conversions;
+  },
+
+  async getConversionConfig(
+    dynamicAccessToken: string
+  ): Promise<CryptoPayConversionConfig> {
+    return request<CryptoPayConversionConfig>(
+      '/conversions/config',
+      {},
+      dynamicAccessToken,
+      true
+    );
+  },
+
+  async synchronizeAccount(
+    dynamicAccessToken: string,
+    walletAddress: string
+  ): Promise<void> {
+    await request(
+      '/account/synchronize',
+      {
+        method: 'POST',
+        body: JSON.stringify({ walletAddress })
+      },
+      dynamicAccessToken,
+      true
+    );
+  },
+
+  async getOnchainBalances(
+    dynamicAccessToken: string,
+    force = false
+  ): Promise<CryptoPayOnchainBalances> {
+    const path = force
+      ? '/wallet/onchain?refresh=1'
+      : '/wallet/onchain';
+    const result = await request<{
+      balances: CryptoPayOnchainBalances;
+    }>(path, {}, dynamicAccessToken, true);
+    return result.balances;
+  },
+
+  async getConversionStatus(
+    dynamicAccessToken: string,
+    conversionId: string
+  ): Promise<CryptoPayConversionRecord> {
+    const result = await request<{
+      conversion: CryptoPayConversionRecord;
+    }>(
+      `/conversions/${encodeURIComponent(conversionId)}`,
+      {},
+      dynamicAccessToken,
+      true
+    );
+    return result.conversion;
   },
 
   async buyUsdc(
@@ -223,7 +322,8 @@ export const cryptoPayApi = {
         headers: { 'Idempotency-Key': idempotencyKey },
         body: JSON.stringify({ idrAmount, rateSnapshot, snapshotAt })
       },
-      dynamicAccessToken
+      dynamicAccessToken,
+      true
     );
     return result.conversion;
   },
@@ -242,7 +342,8 @@ export const cryptoPayApi = {
         method: 'POST',
         body: JSON.stringify({ transactionHash, rateSnapshot, snapshotAt })
       },
-      dynamicAccessToken
+      dynamicAccessToken,
+      true
     );
     return result.conversion;
   },
@@ -259,7 +360,8 @@ export const cryptoPayApi = {
         headers: { 'Idempotency-Key': idempotencyKey },
         body: JSON.stringify({ amount })
       },
-      dynamicAccessToken
+      dynamicAccessToken,
+      true
     );
     return result.deposit;
   },
@@ -276,7 +378,8 @@ export const cryptoPayApi = {
         headers: { 'Idempotency-Key': idempotencyKey },
         body: JSON.stringify({ amount })
       },
-      dynamicAccessToken
+      dynamicAccessToken,
+      true
     );
     return result.withdrawal;
   },

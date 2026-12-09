@@ -72,6 +72,35 @@ function getDynamicAccessToken(
   return /^Bearer\s+([^\s]+)$/i.exec(authorization ?? '')?.[1] ?? null;
 }
 
+function getCryptoPayAccess(
+  context: Context,
+  config: SmartDooitApiConfig
+): { token: string } | { response: Response } {
+  const sessionToken = context.req.header('X-SmartDooit-Session');
+  if (
+    !sessionToken ||
+    !readSessionToken(sessionToken, config.sessionEncryptionKey)
+  ) {
+    return {
+      response: context.json(
+        { error: 'An active XoPay session is required. Log in to XoPay again.' },
+        401
+      )
+    };
+  }
+
+  const token = getDynamicAccessToken(
+    context.req.header('Authorization')
+  );
+  if (!token) {
+    return {
+      response: context.json({ error: 'Dynamic authentication is required.' }, 401)
+    };
+  }
+
+  return { token };
+}
+
 function createIndoraxHeaders(
   token: string,
   config: SmartDooitApiConfig,
@@ -117,11 +146,9 @@ async function forwardCryptoPayPost(
   connector: IndoraxApiConnector,
   path: string
 ): Promise<Response> {
-  const token = getDynamicAccessToken(
-    context.req.header('Authorization')
-  );
-  if (!token) {
-    return context.json({ error: 'Authentication required.' }, 401);
+  const access = getCryptoPayAccess(context, config);
+  if ('response' in access) {
+    return access.response;
   }
 
   const body = await parseRequestBody(context.req.raw);
@@ -130,7 +157,7 @@ async function forwardCryptoPayPost(
   }
 
   const headers = createIndoraxHeaders(
-    token,
+    access.token,
     config,
     true,
     context.req.header('Idempotency-Key')
@@ -159,7 +186,12 @@ export function createApp(
     cors({
       origin: (origin) =>
         config.corsOrigins.includes(origin) ? origin : '',
-      allowHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key'],
+      allowHeaders: [
+        'Authorization',
+        'Content-Type',
+        'Idempotency-Key',
+        'X-SmartDooit-Session'
+      ],
       allowMethods: ['GET', 'POST', 'OPTIONS']
     })
   );
@@ -168,22 +200,96 @@ export function createApp(
     context.json({ status: 'ok', service: 'smartdooit-api' })
   );
 
-  app.get('/api/conversions', async (context) => {
-    const token = getDynamicAccessToken(
-      context.req.header('Authorization')
+  app.get('/api/conversions/config', async (context) => {
+    const access = getCryptoPayAccess(context, config);
+    if ('response' in access) {
+      return access.response;
+    }
+
+    return proxyIndorax(
+      context,
+      indoraxConnector.request('/api/config', {
+        method: 'GET',
+        headers: createIndoraxHeaders(access.token, config)
+      })
     );
-    if (!token) {
-      return context.json({ error: 'Authentication required.' }, 401);
+  });
+
+  app.post('/api/account/synchronize', async (context) => {
+    const access = getCryptoPayAccess(context, config);
+    if ('response' in access) {
+      return access.response;
+    }
+
+    const body = await parseRequestBody(context.req.raw);
+    if (!body) {
+      return context.json({ error: 'Invalid JSON body.' }, 400);
+    }
+
+    return proxyIndorax(
+      context,
+      indoraxConnector.request('/api/auth/synchronize', {
+        method: 'POST',
+        headers: createIndoraxHeaders(access.token, config),
+        body: JSON.stringify(body)
+      })
+    );
+  });
+
+  app.get('/api/wallet/onchain', async (context) => {
+    const access = getCryptoPayAccess(context, config);
+    if ('response' in access) {
+      return access.response;
+    }
+
+    const refresh = context.req.query('refresh');
+    const path = refresh === '1'
+      ? '/api/wallet/onchain?refresh=1'
+      : '/api/wallet/onchain';
+    return proxyIndorax(
+      context,
+      indoraxConnector.request(path, {
+        method: 'GET',
+        headers: createIndoraxHeaders(access.token, config)
+      })
+    );
+  });
+
+  app.get('/api/conversions', async (context) => {
+    const access = getCryptoPayAccess(context, config);
+    if ('response' in access) {
+      return access.response;
     }
 
     const limit = context.req.query('limit');
     const path = limit
       ? `/api/conversions?limit=${encodeURIComponent(limit)}`
       : '/api/conversions';
-    const headers = createIndoraxHeaders(token, config);
     return proxyIndorax(
       context,
-      indoraxConnector.request(path, { method: 'GET', headers })
+      indoraxConnector.request(path, {
+        method: 'GET',
+        headers: createIndoraxHeaders(access.token, config)
+      })
+    );
+  });
+
+  app.get('/api/conversions/:conversionId', async (context) => {
+    const access = getCryptoPayAccess(context, config);
+    if ('response' in access) {
+      return access.response;
+    }
+
+    const conversionId = context.req.param('conversionId');
+    return proxyIndorax(
+      context,
+      indoraxConnector.request(
+        `/api/conversions/${encodeURIComponent(conversionId)}`,
+        {
+          method: 'GET',
+          headers: createIndoraxHeaders(access.token, config)
+        }
+      )
     );
   });
 

@@ -4,7 +4,8 @@ SmartDooit memiliki halaman Crypto Pay, kontrak adapter, API service, dan connec
 
 ## Struktur dan integrasi
 
-- `src/pages/CryptoPaymentPage.tsx` menyediakan login, pemindai QR, konfirmasi pembayaran, dan struk.
+- `src/pages/CryptoPaymentPage.tsx` menyediakan login XoPay, pemindai QR, konfirmasi pembayaran, struk, dan entry point `Conversions Sell`.
+- `src/pages/ConversionSellForm.tsx` memuat quote dan saldo, meminta persetujuan transfer USDC melalui wallet Dynamic, lalu memantau settlement.
 - `src/api/client.ts` adalah client browser yang menggunakan kontrak API SmartDooit.
 - `src/integration.tsx` mendefinisikan path `/crypto-pay`, label navigasi, dan ikon fitur.
 - `api/src/app.ts` menyediakan route API SmartDooit.
@@ -26,7 +27,11 @@ Aplikasi web mengimpor halaman dan metadata rute dari paket `@indoraxx/smartdooi
 | GET | `/api/me` | Mengambil wallet pembayar menggunakan sesi SmartDooit. |
 | POST | `/api/qr/resolve` | Memvalidasi payload QR dan mengembalikan payment intent. |
 | POST | `/api/payments` | Meneruskan permintaan pembayaran berupa QR, PIN, dan nominal opsional. |
+| GET | `/api/conversions/config` | Mengambil quote dan konfigurasi konversi dari API Indorax. |
+| POST | `/api/account/synchronize` | Menyinkronkan wallet Dynamic dengan akun Indorax. |
+| GET | `/api/wallet/onchain` | Membaca saldo on-chain wallet Dynamic. |
 | GET | `/api/conversions` | Mengambil riwayat beli/jual USDC dari API Indorax. |
+| GET | `/api/conversions/:conversionId` | Membaca dan merekonsiliasi status konversi. |
 | POST | `/api/conversions/buy` | Membeli USDC melalui API Indorax. |
 | POST | `/api/conversions/sell` | Menjual USDC melalui API Indorax. |
 | POST | `/api/psp/deposit` | Membuat deposit IDR melalui API Indorax dan XoPay. |
@@ -34,11 +39,17 @@ Aplikasi web mengimpor halaman dan metadata rute dari paket `@indoraxx/smartdooi
 
 Semua API route menggunakan base URL `VITE_SMARTDOOIT_API_URL`, yang menyertakan prefix `/api`, misalnya `http://localhost:3001/api`.
 
-Route konversi dan PSP meneruskan bearer token Dynamic ke API Indorax untuk autentikasi pengguna. Route transaksi juga menandai asalnya sebagai `CRYPTOPAY` menggunakan kunci internal antar-service; kunci tersebut tidak dikirim browser. API Indorax menyimpan asal pada transaksi, sehingga halaman riwayat menampilkan `CryptoPay: beli USDC`, `CryptoPay: jual USDC`, `CryptoPay: deposit`, atau `CryptoPay: withdrawal` hanya untuk transaksi dari SmartDooit. Transaksi reguler tetap memakai label sebelumnya.
+Semua route yang menggunakan API Indorax untuk konversi, termasuk konfigurasi, sinkronisasi akun, saldo, status, dan riwayat, memerlukan bearer token Dynamic serta header `X-SmartDooit-Session` yang berisi sesi adapter XoPay. API SmartDooit memvalidasi sesi XoPay di server; tanpa sesi aktif, request ditolak dengan HTTP 401 sebelum diteruskan ke Indorax. Riwayat konversi juga memerlukan login XoPay. Route transaksi menandai asal sebagai `CRYPTOPAY` menggunakan kunci internal antar-service; kunci tersebut tidak dikirim browser. API Indorax menyimpan asal pada transaksi, sehingga halaman riwayat menampilkan `CryptoPay: beli USDC`, `CryptoPay: jual USDC`, `CryptoPay: deposit`, atau `CryptoPay: withdrawal` hanya untuk transaksi dari SmartDooit.
+
+Pada alur sell, halaman meminta konfigurasi quote, menyinkronkan wallet, dan membaca saldo melalui API SmartDooit. Wallet Dynamic meminta persetujuan untuk transfer USDC; setelah browser menerima transaction hash, SmartDooit mengirim hash tersebut ke API Indorax melalui `POST /api/conversions/sell`. Halaman memeriksa status melalui `GET /api/conversions/:conversionId`; transaksi dapat tercatat sebagai pending sebelum transfer diverifikasi dan IDR diselesaikan.
 
 | Route SmartDooit | Route API Indorax | Endpoint XoPay |
 | --- | --- | --- |
+| `GET /api/conversions/config` | `GET /api/config` | — |
+| `POST /api/account/synchronize` | `POST /api/auth/synchronize` | — |
+| `GET /api/wallet/onchain` | `GET /api/wallet/onchain` | — |
 | `GET /api/conversions` | `GET /api/conversions` | — |
+| `GET /api/conversions/:conversionId` | `GET /api/conversions/:conversionId` | — |
 | `POST /api/conversions/buy` | `POST /api/conversions/buy` | — |
 | `POST /api/conversions/sell` | `POST /api/conversions/sell` | — |
 | `POST /api/psp/deposit` | `POST /api/deposits` | `POST /api/partner/deposits` |
@@ -61,11 +72,12 @@ API service membaca `XOPAY_API_BASE_URL`, lalu menambahkan path endpoint provide
 
 1. Browser mengirim login ke `POST /api/auth/login`.
 2. API SmartDooit meneruskan kredensial ke XoPay. Token XoPay dienkripsi menjadi token sesi adapter; browser menerima token adapter dan menyimpannya di `sessionStorage` sebagai `smartdooit_session`.
-3. Browser menyertakan token adapter dengan header `Authorization: Bearer <token>` pada permintaan terautentikasi.
+3. Browser menyertakan token adapter dengan header `Authorization: Bearer <token>` pada route XoPay. Untuk route Indorax, browser mengirim token Dynamic di `Authorization` dan token adapter di `X-SmartDooit-Session`; API memvalidasi keduanya sebelum meneruskan request.
 4. SmartDooit mendekripsi token adapter di server dan meneruskan token XoPay ke endpoint provider. Masa berlaku sesi mengikuti expiry JWT XoPay.
 5. Setelah QR dibaca, browser meminta resolusi tagihan. Halaman menampilkan penerima dan nominal sebelum pembayar mengonfirmasi.
 6. Browser mengirim QR, PIN, dan nominal opsional ke route pembayaran. API SmartDooit meneruskannya ke XoPay, lalu halaman menampilkan respons sebagai struk.
 7. Logout menghapus token sesi adapter dari `sessionStorage`.
+8. Untuk sell, pengguna harus login XoPay terlebih dahulu. Setelah quote dan saldo dimuat, wallet Dynamic meminta persetujuan transfer USDC; SmartDooit kemudian meneruskan hash transaksi ke API Indorax dan memantau status settlement.
 
 Kredensial login dan PIN diproses dalam memori lalu diteruskan ke XoPay. Token provider disimpan sebagai sesi terenkripsi dan didekripsi sementara di memori API saat request terautentikasi diteruskan.
 

@@ -17,6 +17,7 @@ import {
   type CryptoPayWallet,
   cryptoPayApi
 } from '../api/client';
+import { ConversionSellForm } from './ConversionSellForm';
 
 function formatIdr(amount: number): string {
   return `Rp ${amount.toLocaleString('id-ID')}`;
@@ -168,6 +169,7 @@ export function CryptoPaymentPage() {
   const [receipt, setReceipt] = useState<CryptoPayPaymentResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [sellFlowOpen, setSellFlowOpen] = useState(false);
 
   useEffect(() => {
     let token: string | null;
@@ -316,12 +318,24 @@ export function CryptoPaymentPage() {
     try {
       cryptoPayApi.logout();
       setWallet(null);
+      setSellFlowOpen(false);
       resetPayment();
       setError('');
     } catch (logoutError) {
       setError(getErrorMessage(logoutError));
     }
   }
+
+  const handleSellSessionExpired = useCallback(() => {
+    try {
+      cryptoPayApi.logout();
+    } catch (logoutError) {
+      setError(getErrorMessage(logoutError));
+    }
+    setWallet(null);
+    setSellFlowOpen(false);
+    setError('Sesi XoPay berakhir. Silakan masuk kembali.');
+  }, []);
 
   if (restoringSession) {
     return (
@@ -432,6 +446,11 @@ export function CryptoPaymentPage() {
             {busy ? 'Memproses...' : 'Masuk'}
           </button>
         </form>
+      ) : sellFlowOpen ? (
+        <ConversionSellForm
+          onBack={() => setSellFlowOpen(false)}
+          onSessionExpired={handleSellSessionExpired}
+        />
       ) : receipt ? (
         <div className="crypto-pay-card crypto-pay-result">
           <div className="crypto-pay-result-icon" aria-hidden="true">
@@ -620,6 +639,17 @@ export function CryptoPaymentPage() {
               />
             </svg>
             <span>Scan &amp; Bayar</span>
+          </button>
+          <button
+            type="button"
+            className="crypto-pay-secondary"
+            disabled={busy}
+            onClick={() => {
+              setError('');
+              setSellFlowOpen(true);
+            }}
+          >
+            Conversions Sell
           </button>
           <span className="crypto-pay-home-hint">
             Hanya QR tagihan XoPay yang didukung

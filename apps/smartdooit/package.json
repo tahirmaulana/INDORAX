@@ -18,9 +18,11 @@
     }
   },
   "dependencies": {
-    "@zxing/browser": "^0.2.1"
+    "@zxing/browser": "^0.2.1",
+    "viem": "2.58.10"
   },
   "peerDependencies": {
+    "@dynamic-labs/sdk-react-core": "^5.22.0",
     "react": "^19.0.0"
   }
 }
