@@ -16,6 +16,32 @@ export type TransactionHistoryItem =
   | { kind: 'DEPOSIT'; record: DepositRecord }
   | { kind: 'WITHDRAWAL'; record: WithdrawalRecord };
 
+export function getTransactionTypeLabel(
+  item: TransactionHistoryItem
+): string {
+  if (item.kind === 'CONVERSION') {
+    if (item.record.origin === 'CRYPTOPAY') {
+      return item.record.direction === 'IDR_TO_USDC'
+        ? 'CryptoPay: beli USDC'
+        : 'CryptoPay: jual USDC';
+    }
+
+    return item.record.direction === 'IDR_TO_USDC'
+      ? 'Beli USDC'
+      : 'Jual USDC';
+  }
+
+  if (item.record.origin === 'CRYPTOPAY') {
+    return item.kind === 'DEPOSIT'
+      ? 'CryptoPay: deposit'
+      : 'CryptoPay: withdrawal';
+  }
+
+  return item.kind === 'DEPOSIT'
+    ? 'Deposit dari XoPay'
+    : 'Withdrawal ke XoPay';
+}
+
 export function combineTransactionHistory(
   conversions: ConversionRecord[],
   deposits: DepositRecord[],

@@ -11,6 +11,7 @@ SmartDooit memiliki halaman Crypto Pay, kontrak adapter, API service, dan connec
 - `api/src/session.ts` mengenkripsi token provider sebagai sesi adapter AES-256-GCM.
 - `api/src/config.ts` memvalidasi konfigurasi proses API.
 - `api/src/index.ts` menjalankan server API mandiri.
+- `api/src/providers/indorax.ts` meneruskan riwayat dan transaksi Crypto Pay ke API Indorax.
 - `api/src/providers/xopay.ts` meneruskan operasi ke endpoint XoPay.
 
 Aplikasi web mengimpor halaman dan metadata rute dari paket `@indoraxx/smartdooit`. `apps/web/src/App.tsx` memasang path dan navigasi ke shell Indorax. API service dapat dijalankan dan di-deploy secara mandiri dari `apps/smartdooit/api`.
@@ -25,8 +26,23 @@ Aplikasi web mengimpor halaman dan metadata rute dari paket `@indoraxx/smartdooi
 | GET | `/api/me` | Mengambil wallet pembayar menggunakan sesi SmartDooit. |
 | POST | `/api/qr/resolve` | Memvalidasi payload QR dan mengembalikan payment intent. |
 | POST | `/api/payments` | Meneruskan permintaan pembayaran berupa QR, PIN, dan nominal opsional. |
+| GET | `/api/conversions` | Mengambil riwayat beli/jual USDC dari API Indorax. |
+| POST | `/api/conversions/buy` | Membeli USDC melalui API Indorax. |
+| POST | `/api/conversions/sell` | Menjual USDC melalui API Indorax. |
+| POST | `/api/psp/deposit` | Membuat deposit IDR melalui API Indorax dan XoPay. |
+| POST | `/api/psp/withdrawal` | Membuat withdrawal IDR melalui API Indorax dan XoPay. |
 
 Semua API route menggunakan base URL `VITE_SMARTDOOIT_API_URL`, yang menyertakan prefix `/api`, misalnya `http://localhost:3001/api`.
+
+Route konversi dan PSP meneruskan bearer token Dynamic ke API Indorax untuk autentikasi pengguna. Route transaksi juga menandai asalnya sebagai `CRYPTOPAY` menggunakan kunci internal antar-service; kunci tersebut tidak dikirim browser. API Indorax menyimpan asal pada transaksi, sehingga halaman riwayat menampilkan `CryptoPay: beli USDC`, `CryptoPay: jual USDC`, `CryptoPay: deposit`, atau `CryptoPay: withdrawal` hanya untuk transaksi dari SmartDooit. Transaksi reguler tetap memakai label sebelumnya.
+
+| Route SmartDooit | Route API Indorax | Endpoint XoPay |
+| --- | --- | --- |
+| `GET /api/conversions` | `GET /api/conversions` | — |
+| `POST /api/conversions/buy` | `POST /api/conversions/buy` | — |
+| `POST /api/conversions/sell` | `POST /api/conversions/sell` | — |
+| `POST /api/psp/deposit` | `POST /api/deposits` | `POST /api/partner/deposits` |
+| `POST /api/psp/withdrawal` | `POST /api/withdrawals` | `POST /api/partner/withdrawals` |
 
 ## Connector XoPay
 
@@ -60,6 +76,8 @@ Kredensial login dan PIN diproses dalam memori lalu diteruskan ke XoPay. Token p
 Variabel proses API didefinisikan di `api/.env.example`:
 
 - `XOPAY_API_BASE_URL`: base URL provider yang berakhiran `/api`.
+- `INDORAX_API_BASE_URL`: origin API Indorax tanpa path, misalnya `http://localhost:4000`.
+- `SMARTDOOIT_INTERNAL_API_KEY`: kunci 64 karakter hexadecimal yang harus sama dengan nilai di `.env` root untuk API Indorax.
 - `SMARTDOOIT_SESSION_ENCRYPTION_KEY`: kunci AES-256 berbentuk 64 karakter hexadecimal.
 - `SMARTDOOIT_CORS_ORIGINS`: daftar origin web Indorax yang dipisahkan koma.
 - `HOST` dan `PORT`: alamat bind server; default lokal `0.0.0.0:3001`.
@@ -75,6 +93,18 @@ Jalankan service dari root repository:
 ```powershell
 npm run dev:smartdooit-api
 ```
+
+Untuk menguji Crypto Pay di dalam shell Indorax, jalankan service berikut secara bersamaan di terminal terpisah dari root repository:
+
+```powershell
+npm run dev:api
+npm run dev:smartdooit-api
+npm run dev:web
+```
+
+`dev:api` menyediakan data untuk shell Indorax, seperti sinkronisasi akun, kurs, dan saldo. Request login XoPay, resolusi QR, serta pembayaran dari Crypto Pay melewati `dev:smartdooit-api`.
+
+Sebelum menjalankan versi API yang menyimpan asal transaksi, terapkan migration `apps/api/src/database/migrations/011_transaction_origin.sql` ke database target. Untuk database lokal, jalankan `npm run db:migrate` setelah `DATABASE_URL` di `.env` menunjuk ke database lokal yang benar. Migration tidak dijalankan otomatis oleh proses API; terapkan pada database sebelum deploy API Indorax dan SmartDooit yang menggunakan route baru.
 
 ### Frontend dan deployment
 

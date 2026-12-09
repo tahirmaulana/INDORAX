@@ -6,6 +6,10 @@ import {
   createXopayConnector,
   type PaymentProviderConnector
 } from './providers/xopay.js';
+import {
+  createIndoraxApiConnector,
+  type IndoraxApiConnector
+} from './providers/indorax.js';
 import { createSessionToken, readSessionToken } from './session.js';
 
 type JsonObject = Record<string, unknown>;
@@ -62,9 +66,90 @@ function forwardJson(
   });
 }
 
+function getDynamicAccessToken(
+  authorization: string | undefined
+): string | null {
+  return /^Bearer\s+([^\s]+)$/i.exec(authorization ?? '')?.[1] ?? null;
+}
+
+function createIndoraxHeaders(
+  token: string,
+  config: SmartDooitApiConfig,
+  markCryptoPay = false,
+  idempotencyKey?: string
+): Headers {
+  const headers = new Headers({
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json'
+  });
+  if (markCryptoPay) {
+    headers.set('X-SmartDooit-Transaction-Origin', 'CRYPTOPAY');
+    headers.set('X-SmartDooit-Internal-Key', config.internalApiKey);
+  }
+  if (idempotencyKey) {
+    headers.set('Idempotency-Key', idempotencyKey);
+  }
+  return headers;
+}
+
+async function proxyIndorax(
+  context: Context,
+  responsePromise: Promise<Response | null>
+): Promise<Response> {
+  const response = await responsePromise;
+  if (!response) {
+    return context.json({ error: 'Indorax API could not be reached.' }, 502);
+  }
+
+  const result = await readJson(response);
+  if (!result.valid) {
+    return context.json(
+      { error: 'Indorax API returned an invalid JSON response.' },
+      502
+    );
+  }
+  return forwardJson(result.value, response.status);
+}
+
+async function forwardCryptoPayPost(
+  context: Context,
+  config: SmartDooitApiConfig,
+  connector: IndoraxApiConnector,
+  path: string
+): Promise<Response> {
+  const token = getDynamicAccessToken(
+    context.req.header('Authorization')
+  );
+  if (!token) {
+    return context.json({ error: 'Authentication required.' }, 401);
+  }
+
+  const body = await parseRequestBody(context.req.raw);
+  if (!body) {
+    return context.json({ error: 'Invalid JSON body.' }, 400);
+  }
+
+  const headers = createIndoraxHeaders(
+    token,
+    config,
+    true,
+    context.req.header('Idempotency-Key')
+  );
+  return proxyIndorax(
+    context,
+    connector.request(path, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body)
+    })
+  );
+}
+
 export function createApp(
   config: SmartDooitApiConfig,
-  connector: PaymentProviderConnector = createXopayConnector(config)
+  connector: PaymentProviderConnector = createXopayConnector(config),
+  indoraxConnector: IndoraxApiConnector =
+    createIndoraxApiConnector(config)
 ): Hono {
   const app = new Hono();
 
@@ -74,13 +159,68 @@ export function createApp(
     cors({
       origin: (origin) =>
         config.corsOrigins.includes(origin) ? origin : '',
-      allowHeaders: ['Authorization', 'Content-Type'],
+      allowHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key'],
       allowMethods: ['GET', 'POST', 'OPTIONS']
     })
   );
 
   app.get('/api/health', (context) =>
     context.json({ status: 'ok', service: 'smartdooit-api' })
+  );
+
+  app.get('/api/conversions', async (context) => {
+    const token = getDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+    if (!token) {
+      return context.json({ error: 'Authentication required.' }, 401);
+    }
+
+    const limit = context.req.query('limit');
+    const path = limit
+      ? `/api/conversions?limit=${encodeURIComponent(limit)}`
+      : '/api/conversions';
+    const headers = createIndoraxHeaders(token, config);
+    return proxyIndorax(
+      context,
+      indoraxConnector.request(path, { method: 'GET', headers })
+    );
+  });
+
+  app.post('/api/conversions/buy', (context) =>
+    forwardCryptoPayPost(
+      context,
+      config,
+      indoraxConnector,
+      '/api/conversions/buy'
+    )
+  );
+
+  app.post('/api/conversions/sell', (context) =>
+    forwardCryptoPayPost(
+      context,
+      config,
+      indoraxConnector,
+      '/api/conversions/sell'
+    )
+  );
+
+  app.post('/api/psp/deposit', (context) =>
+    forwardCryptoPayPost(
+      context,
+      config,
+      indoraxConnector,
+      '/api/deposits'
+    )
+  );
+
+  app.post('/api/psp/withdrawal', (context) =>
+    forwardCryptoPayPost(
+      context,
+      config,
+      indoraxConnector,
+      '/api/withdrawals'
+    )
   );
 
   app.post('/api/auth/login', async (context) => {

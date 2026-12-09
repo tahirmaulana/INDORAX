@@ -17,6 +17,7 @@ import {
   formatTaxRatePercent,
   getConversionTxHash,
   getHistoryIdrBreakdown,
+  getTransactionTypeLabel,
   maxBuyPrincipalForBalance,
   shortenTxHash
 } from './historyFormat.js';
@@ -26,6 +27,7 @@ function makeRecord(
 ): ConversionRecord {
   return {
     id: '32edbd70-75f0-49ef-a15c-350de7ed7602',
+    origin: 'INDORAX',
     direction: 'IDR_TO_USDC',
     idrAmount: '18000',
     usdcAmountAtomic: '1000000',
@@ -83,6 +85,7 @@ test('combines and filters conversion, deposit, and withdrawal history by time',
   });
   const deposit: DepositRecord = {
     id: 'deposit-1',
+    origin: 'INDORAX',
     amount: 25_000,
     currency: 'IDR',
     status: 'COMPLETED',
@@ -92,6 +95,7 @@ test('combines and filters conversion, deposit, and withdrawal history by time',
   };
   const withdrawal: WithdrawalRecord = {
     id: 'withdrawal-1',
+    origin: 'INDORAX',
     amount: 15_000,
     currency: 'IDR',
     status: 'PROCESSING',
@@ -121,6 +125,59 @@ test('combines and filters conversion, deposit, and withdrawal history by time',
   assert.deepEqual(
     filterTransactionHistory(combined, 'USDC_TO_IDR'),
     [{ kind: 'CONVERSION', record: conversion }]
+  );
+});
+
+test('labels only CryptoPay-originated history rows with the CryptoPay prefix', () => {
+  const buy = makeRecord({
+    origin: 'CRYPTOPAY',
+    direction: 'IDR_TO_USDC'
+  });
+  const sell = makeRecord({
+    origin: 'CRYPTOPAY',
+    direction: 'USDC_TO_IDR'
+  });
+  const regularBuy = makeRecord({ direction: 'IDR_TO_USDC' });
+  const deposit: DepositRecord = {
+    id: 'deposit-cryptopay',
+    origin: 'CRYPTOPAY',
+    amount: 1_000,
+    currency: 'IDR',
+    status: 'COMPLETED',
+    createdAt: '2026-12-05T00:00:00.000Z',
+    completedAt: '2026-12-05T00:00:01.000Z',
+    failureReason: null
+  };
+  const withdrawal: WithdrawalRecord = {
+    id: 'withdrawal-cryptopay',
+    origin: 'CRYPTOPAY',
+    amount: 2_000,
+    currency: 'IDR',
+    status: 'COMPLETED',
+    createdAt: '2026-12-05T00:00:00.000Z',
+    completedAt: '2026-12-05T00:00:01.000Z',
+    failureReason: null
+  };
+
+  assert.equal(
+    getTransactionTypeLabel({ kind: 'CONVERSION', record: buy }),
+    'CryptoPay: beli USDC'
+  );
+  assert.equal(
+    getTransactionTypeLabel({ kind: 'CONVERSION', record: sell }),
+    'CryptoPay: jual USDC'
+  );
+  assert.equal(
+    getTransactionTypeLabel({ kind: 'DEPOSIT', record: deposit }),
+    'CryptoPay: deposit'
+  );
+  assert.equal(
+    getTransactionTypeLabel({ kind: 'WITHDRAWAL', record: withdrawal }),
+    'CryptoPay: withdrawal'
+  );
+  assert.equal(
+    getTransactionTypeLabel({ kind: 'CONVERSION', record: regularBuy }),
+    'Beli USDC'
   );
 });
 

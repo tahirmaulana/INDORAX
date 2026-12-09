@@ -7,6 +7,38 @@ export interface CryptoPayWallet {
   currency: 'IDR';
 }
 
+export type CryptoPayTransactionOrigin = 'INDORAX' | 'CRYPTOPAY';
+
+export interface CryptoPayConversionRecord {
+  id: string;
+  origin: CryptoPayTransactionOrigin;
+  direction: 'IDR_TO_USDC' | 'USDC_TO_IDR';
+  idrAmount: string | null;
+  usdcAmountAtomic: string | null;
+  rateSnapshot: string;
+  taxAmountIdr: string;
+  taxRateBps: number;
+  taxType: string | null;
+  status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+  sourceTransactionHash: string | null;
+  payoutTransactionHash: string | null;
+  failureReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+}
+
+export interface CryptoPayPspRecord {
+  id: string;
+  origin: CryptoPayTransactionOrigin;
+  amount: number;
+  currency: 'IDR';
+  status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+  createdAt: string;
+  completedAt: string | null;
+  failureReason: string | null;
+}
+
 export interface CryptoPayPaymentResolution {
   paymentIntent: {
     id: string;
@@ -159,6 +191,94 @@ export const cryptoPayApi = {
       token
     );
     return result.wallet;
+  },
+
+  async getConversions(
+    dynamicAccessToken: string,
+    limit = 50
+  ): Promise<CryptoPayConversionRecord[]> {
+    const result = await request<{
+      conversions: CryptoPayConversionRecord[];
+    }>(
+      `/conversions?limit=${encodeURIComponent(String(limit))}`,
+      {},
+      dynamicAccessToken
+    );
+    return result.conversions;
+  },
+
+  async buyUsdc(
+    dynamicAccessToken: string,
+    idrAmount: string,
+    idempotencyKey: string,
+    rateSnapshot: number,
+    snapshotAt: string
+  ): Promise<CryptoPayConversionRecord> {
+    const result = await request<{
+      conversion: CryptoPayConversionRecord;
+    }>(
+      '/conversions/buy',
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({ idrAmount, rateSnapshot, snapshotAt })
+      },
+      dynamicAccessToken
+    );
+    return result.conversion;
+  },
+
+  async sellUsdc(
+    dynamicAccessToken: string,
+    transactionHash: string,
+    rateSnapshot: number,
+    snapshotAt: string
+  ): Promise<CryptoPayConversionRecord> {
+    const result = await request<{
+      conversion: CryptoPayConversionRecord;
+    }>(
+      '/conversions/sell',
+      {
+        method: 'POST',
+        body: JSON.stringify({ transactionHash, rateSnapshot, snapshotAt })
+      },
+      dynamicAccessToken
+    );
+    return result.conversion;
+  },
+
+  async submitPspDeposit(
+    dynamicAccessToken: string,
+    amount: number,
+    idempotencyKey: string
+  ): Promise<CryptoPayPspRecord> {
+    const result = await request<{ deposit: CryptoPayPspRecord }>(
+      '/psp/deposit',
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({ amount })
+      },
+      dynamicAccessToken
+    );
+    return result.deposit;
+  },
+
+  async submitPspWithdrawal(
+    dynamicAccessToken: string,
+    amount: number,
+    idempotencyKey: string
+  ): Promise<CryptoPayPspRecord> {
+    const result = await request<{ withdrawal: CryptoPayPspRecord }>(
+      '/psp/withdrawal',
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({ amount })
+      },
+      dynamicAccessToken
+    );
+    return result.withdrawal;
   },
 
   resolveQr(qr: string): Promise<CryptoPayPaymentResolution> {

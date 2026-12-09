@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 import { database, inTransaction } from '../database/client.js';
+import type { TransactionOrigin } from '../database/transaction-origin.js';
 import {
   getXopayDepositConfig,
   sendXopayDeposit,
@@ -29,6 +30,7 @@ interface DepositRow {
   owner_account_id: string;
   customer_email: string;
   amount: string;
+  origin: TransactionOrigin;
   idempotency_key: string;
   status: DepositStatus;
   attempts: number;
@@ -49,6 +51,7 @@ interface WalletRow {
 function mapDeposit(row: DepositRow) {
   return {
     id: row.id,
+    origin: row.origin,
     amount: Number(BigInt(row.amount)),
     currency: 'IDR',
     status: row.status,
@@ -91,11 +94,13 @@ async function findExistingDeposit(
 function verifyReplay(
   existing: DepositRow,
   email: string,
-  amount: bigint
+  amount: bigint,
+  origin: TransactionOrigin
 ): DepositRow {
   if (
     existing.customer_email !== email ||
-    BigInt(existing.amount) !== amount
+    BigInt(existing.amount) !== amount ||
+    existing.origin !== origin
   ) {
     throw new DepositError(
       409,
@@ -110,7 +115,8 @@ export async function createDeposit(
   dynamicUserId: string,
   email: string,
   amount: bigint,
-  idempotencyKey: string
+  idempotencyKey: string,
+  origin: TransactionOrigin = 'INDORAX'
 ): Promise<DepositRow> {
   return inTransaction(async (client) => {
     const accountResult = await client.query<{
@@ -147,7 +153,7 @@ export async function createDeposit(
     );
 
     if (existing) {
-      return verifyReplay(existing, email, amount);
+      return verifyReplay(existing, email, amount, origin);
     }
 
     const ownerDynamicUserId =
@@ -221,9 +227,10 @@ export async function createDeposit(
           owner_account_id,
           customer_email,
           amount,
-          idempotency_key
+          idempotency_key,
+          origin
         )
-        VALUES ($1, $2, $3, $4, $5)
+        VALUES ($1, $2, $3, $4, $5, $6)
         ON CONFLICT (account_id, idempotency_key) DO NOTHING
         RETURNING *
       `,
@@ -232,7 +239,8 @@ export async function createDeposit(
         owner.id,
         email,
         amount.toString(),
-        idempotencyKey
+        idempotencyKey,
+        origin
       ]
     );
     const deposit = insert.rows[0];
@@ -248,7 +256,7 @@ export async function createDeposit(
         throw new Error('Idempotent deposit record was not found');
       }
 
-      return verifyReplay(replay, email, amount);
+      return verifyReplay(replay, email, amount, origin);
     }
 
     return deposit;

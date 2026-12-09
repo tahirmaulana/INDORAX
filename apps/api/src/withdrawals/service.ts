@@ -1,5 +1,6 @@
 import { database, inTransaction } from '../database/client.js';
 import type { PoolClient } from 'pg';
+import type { TransactionOrigin } from '../database/transaction-origin.js';
 import {
   getXopayWithdrawalConfig,
   sendXopayWithdrawal,
@@ -29,6 +30,7 @@ interface WithdrawalRow {
   owner_account_id: string;
   customer_email: string;
   amount: string;
+  origin: TransactionOrigin;
   idempotency_key: string;
   status: WithdrawalStatus;
   attempts: number;
@@ -50,6 +52,7 @@ interface WalletRow {
 function mapWithdrawal(row: WithdrawalRow) {
   return {
     id: row.id,
+    origin: row.origin,
     amount: Number(BigInt(row.amount)),
     currency: 'IDR',
     status: row.status,
@@ -123,11 +126,13 @@ async function findExistingWithdrawal(
 function verifyReplay(
   existing: WithdrawalRow,
   email: string,
-  amount: bigint
+  amount: bigint,
+  origin: TransactionOrigin
 ): WithdrawalRow {
   if (
     existing.customer_email !== email ||
-    BigInt(existing.amount) !== amount
+    BigInt(existing.amount) !== amount ||
+    existing.origin !== origin
   ) {
     throw new WithdrawalError(
       409,
@@ -142,7 +147,8 @@ export async function createWithdrawal(
   dynamicUserId: string,
   email: string,
   amount: bigint,
-  idempotencyKey: string
+  idempotencyKey: string,
+  origin: TransactionOrigin = 'INDORAX'
 ): Promise<WithdrawalRow> {
   return inTransaction(async (client) => {
     const accountResult = await client.query<{
@@ -179,7 +185,7 @@ export async function createWithdrawal(
     );
 
     if (existing) {
-      return verifyReplay(existing, email, amount);
+      return verifyReplay(existing, email, amount, origin);
     }
 
     const ownerDynamicUserId =
@@ -256,9 +262,10 @@ export async function createWithdrawal(
           owner_account_id,
           customer_email,
           amount,
-          idempotency_key
+          idempotency_key,
+          origin
         )
-        VALUES ($1, $2, $3, $4, $5)
+        VALUES ($1, $2, $3, $4, $5, $6)
         ON CONFLICT (account_id, idempotency_key) DO NOTHING
         RETURNING *
       `,
@@ -267,7 +274,8 @@ export async function createWithdrawal(
         owner.id,
         email,
         amount.toString(),
-        idempotencyKey
+        idempotencyKey,
+        origin
       ]
     );
     const withdrawal = insert.rows[0];
@@ -283,7 +291,7 @@ export async function createWithdrawal(
         throw new Error('Idempotent withdrawal record was not found');
       }
 
-      return verifyReplay(replay, email, amount);
+      return verifyReplay(replay, email, amount, origin);
     }
 
     const customerAvailableAfter = customerAvailable - amount;

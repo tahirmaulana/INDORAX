@@ -1,5 +1,7 @@
 export interface SmartDooitApiConfig {
   xopayApiBaseUrl: string;
+  indoraxApiBaseUrl: string;
+  internalApiKey: string;
   sessionEncryptionKey: Buffer;
   corsOrigins: string[];
   host: string;
@@ -44,6 +46,44 @@ function parseXopayApiBaseUrl(value: string): string {
   }
 
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+}
+
+function parseIndoraxApiBaseUrl(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch (error) {
+    throw new Error('INDORAX_API_BASE_URL must be a valid URL.', {
+      cause: error
+    });
+  }
+
+  const localHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
+  const localHttp =
+    url.protocol === 'http:' && localHosts.has(url.hostname);
+  if (
+    (url.protocol !== 'https:' && !localHttp) ||
+    url.username ||
+    url.password ||
+    (url.pathname !== '' && url.pathname !== '/') ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(
+      'INDORAX_API_BASE_URL must be an HTTPS origin or a local HTTP origin.'
+    );
+  }
+
+  return url.origin;
+}
+
+function parseInternalApiKey(value: string): string {
+  if (!/^[\da-fA-F]{64}$/.test(value)) {
+    throw new Error(
+      'SMARTDOOIT_INTERNAL_API_KEY must be 64 hexadecimal characters.'
+    );
+  }
+  return value;
 }
 
 function parseOrigins(value: string): string[] {
@@ -105,6 +145,12 @@ export function readConfig(
   return {
     xopayApiBaseUrl: parseXopayApiBaseUrl(
       requiredValue(env, 'XOPAY_API_BASE_URL')
+    ),
+    indoraxApiBaseUrl: parseIndoraxApiBaseUrl(
+      requiredValue(env, 'INDORAX_API_BASE_URL')
+    ),
+    internalApiKey: parseInternalApiKey(
+      requiredValue(env, 'SMARTDOOIT_INTERNAL_API_KEY')
     ),
     sessionEncryptionKey: Buffer.from(encryptionKey, 'hex'),
     corsOrigins: parseOrigins(

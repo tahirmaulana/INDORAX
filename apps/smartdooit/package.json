@@ -11,6 +11,10 @@
     "./integration": {
       "types": "./src/integration.tsx",
       "import": "./src/integration.tsx"
+    },
+    "./api": {
+      "types": "./src/api/client.ts",
+      "import": "./src/api/client.ts"
     }
   },
   "dependencies": {

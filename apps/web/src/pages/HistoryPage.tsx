@@ -22,6 +22,7 @@ import {
   formatHistoryUsdc,
   getConversionTxHash,
   getHistoryIdrBreakdown,
+  getTransactionTypeLabel,
   shortenTxHash,
   type HistoryFilter,
   type TransactionHistoryItem
@@ -293,14 +294,7 @@ export function HistoryPage() {
                 const idrBreakdown = conversion
                   ? getHistoryIdrBreakdown(conversion)
                   : null;
-                const typeLabel =
-                  item.kind === 'DEPOSIT'
-                    ? 'Deposit dari XoPay'
-                    : item.kind === 'WITHDRAWAL'
-                      ? 'Withdrawal ke XoPay'
-                      : item.record.direction === 'IDR_TO_USDC'
-                        ? 'Beli USDC'
-                        : 'Jual USDC';
+                const typeLabel = getTransactionTypeLabel(item);
                 const badgeClass =
                   item.kind === 'DEPOSIT'
                     ? 'history-badge history-badge-buy'

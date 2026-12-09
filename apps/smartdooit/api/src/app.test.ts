@@ -8,6 +8,8 @@ import { createSessionToken } from './session.js';
 const encryptionKey = Buffer.alloc(32, 3);
 const config: SmartDooitApiConfig = {
   xopayApiBaseUrl: 'https://xopay.example/api',
+  indoraxApiBaseUrl: 'http://localhost:4000',
+  internalApiKey: 'a'.repeat(64),
   sessionEncryptionKey: encryptionKey,
   corsOrigins: ['http://localhost:5173'],
   host: '127.0.0.1',
@@ -157,4 +159,104 @@ test('allows the configured web origin to call the API', async () => {
   });
 
   assert.equal(response.headers.get('Access-Control-Allow-Origin'), 'http://localhost:5173');
+});
+
+test('proxies conversion history to Indorax using the Dynamic access token', async () => {
+  let upstreamPath: string | null = null;
+  let upstreamAuthorization: string | null = null;
+  const indoraxConnector = {
+    async request(path: string, init: RequestInit) {
+      upstreamPath = path;
+      upstreamAuthorization = new Headers(init.headers).get('Authorization');
+      return Response.json({ conversions: [] });
+    }
+  };
+  const app = createApp(
+    config,
+    createXopayConnector(config, async () => Response.json({})),
+    indoraxConnector
+  );
+
+  const response = await app.request('/api/conversions?limit=25', {
+    headers: { Authorization: 'Bearer dynamic-access-token' }
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(upstreamPath, '/api/conversions?limit=25');
+  assert.equal(upstreamAuthorization, 'Bearer dynamic-access-token');
+});
+
+for (const [smartDooitPath, indoraxPath] of [
+  ['/api/conversions/buy', '/api/conversions/buy'],
+  ['/api/conversions/sell', '/api/conversions/sell'],
+  ['/api/psp/deposit', '/api/deposits'],
+  ['/api/psp/withdrawal', '/api/withdrawals']
+] as const) {
+  test(`${smartDooitPath} marks and forwards CryptoPay transactions`, async () => {
+    let upstreamPath: string | null = null;
+    const upstreamRequest: { init?: RequestInit } = {};
+    const indoraxConnector = {
+      async request(path: string, init: RequestInit) {
+        upstreamPath = path;
+        upstreamRequest.init = init;
+        return Response.json({ ok: true }, { status: 202 });
+      }
+    };
+    const app = createApp(
+      config,
+      createXopayConnector(config, async () => Response.json({})),
+      indoraxConnector
+    );
+
+    const response = await app.request(smartDooitPath, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer dynamic-access-token',
+        'Content-Type': 'application/json',
+        'Idempotency-Key': 'cryptopay-request-1'
+      },
+      body: JSON.stringify({ amount: 1_000 })
+    });
+    const headers = new Headers(upstreamRequest.init?.headers);
+
+    assert.equal(response.status, 202);
+    assert.equal(upstreamPath, indoraxPath);
+    assert.equal(
+      headers.get('Authorization'),
+      'Bearer dynamic-access-token'
+    );
+    assert.equal(
+      headers.get('X-SmartDooit-Transaction-Origin'),
+      'CRYPTOPAY'
+    );
+    assert.equal(
+      headers.get('X-SmartDooit-Internal-Key'),
+      config.internalApiKey
+    );
+    assert.equal(headers.get('Idempotency-Key'), 'cryptopay-request-1');
+  });
+}
+
+test('requires Dynamic authentication for Indorax-backed routes', async () => {
+  let requestCount = 0;
+  const indoraxConnector = {
+    async request() {
+      requestCount += 1;
+      return Response.json({});
+    }
+  };
+  const app = createApp(
+    config,
+    createXopayConnector(config, async () => Response.json({})),
+    indoraxConnector
+  );
+
+  const response = await app.request('/api/psp/deposit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ amount: 1_000 })
+  });
+
+  assert.equal(response.status, 401);
+  assert.equal(requestCount, 0);
 });

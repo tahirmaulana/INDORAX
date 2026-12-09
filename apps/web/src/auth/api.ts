@@ -1,4 +1,9 @@
 import { getAuthToken } from '@dynamic-labs/sdk-react-core';
+import {
+  cryptoPayApi,
+  type CryptoPayConversionRecord,
+  type CryptoPayTransactionOrigin
+} from '@indoraxx/smartdooit/api';
 import { createTtlLoader, dedupeInFlight } from './requestCache';
 
 const apiUrl =
@@ -66,26 +71,11 @@ export interface TreasuryAutomationStatus {
   revokedAt?: string | null;
 }
 
-export interface ConversionRecord {
-  id: string;
-  direction: 'IDR_TO_USDC' | 'USDC_TO_IDR';
-  idrAmount: string | null;
-  usdcAmountAtomic: string | null;
-  rateSnapshot: string;
-  taxAmountIdr: string;
-  taxRateBps: number;
-  taxType: string | null;
-  status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
-  sourceTransactionHash: string | null;
-  payoutTransactionHash: string | null;
-  failureReason: string | null;
-  createdAt: string;
-  updatedAt: string;
-  completedAt: string | null;
-}
+export type ConversionRecord = CryptoPayConversionRecord;
 
 export interface WithdrawalRecord {
   id: string;
+  origin: CryptoPayTransactionOrigin;
   amount: number;
   currency: 'IDR';
   status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
@@ -96,6 +86,7 @@ export interface WithdrawalRecord {
 
 export interface DepositRecord {
   id: string;
+  origin: CryptoPayTransactionOrigin;
   amount: number;
   currency: 'IDR';
   status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
@@ -272,11 +263,12 @@ export async function fetchConversionStatus(
 export async function fetchConversionHistory(
   limit = 50
 ): Promise<ConversionRecord[]> {
-  const body = await authenticatedRequest<{
-    conversions: ConversionRecord[];
-  }>(`/api/conversions?limit=${encodeURIComponent(String(limit))}`);
+  const token = getAuthToken();
+  if (!token) {
+    throw new Error('Dynamic access token is unavailable');
+  }
 
-  return body.conversions;
+  return cryptoPayApi.getConversions(token, limit);
 }
 
 export async function submitWithdrawal(

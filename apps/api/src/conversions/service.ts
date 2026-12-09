@@ -21,6 +21,7 @@ import {
   type EncryptedEnvelope
 } from '../delegation/crypto.js';
 import { inTransaction, database } from '../database/client.js';
+import type { TransactionOrigin } from '../database/transaction-origin.js';
 import { opSepoliaClient } from '../blockchain/client.js';
 import {
   calculateIdrTax,
@@ -82,6 +83,7 @@ interface DynamicDelegatedSdk {
 interface ConversionRow {
   id: string;
   account_id: string;
+  origin: TransactionOrigin;
   direction: ConversionDirection;
   idr_amount: string | null;
   usdc_amount_atomic: string | null;
@@ -113,6 +115,7 @@ interface WalletBalanceRow {
 
 export interface ConversionResponse {
   id: string;
+  origin: TransactionOrigin;
   direction: ConversionDirection;
   idrAmount: string | null;
   usdcAmountAtomic: string | null;
@@ -263,6 +266,7 @@ function requireTransactionHash(value: unknown): Hex {
 function toResponse(row: ConversionRow): ConversionResponse {
   return {
     id: row.id,
+    origin: row.origin,
     direction: row.direction,
     idrAmount: row.idr_amount,
     usdcAmountAtomic: row.usdc_amount_atomic,
@@ -829,7 +833,8 @@ async function reserveBuy(
   idrAmount: bigint,
   usdcAmount: bigint,
   ownerAccountId: string,
-  rateSnapshot: number
+  rateSnapshot: number,
+  origin: TransactionOrigin
 ): Promise<{ conversion: ConversionRow; created: boolean }> {
   return inTransaction(async (client) => {
     const existing = await client.query<ConversionRow>(
@@ -917,9 +922,9 @@ async function reserveBuy(
           id, account_id, direction, idr_amount,
           usdc_amount_atomic, rate_snapshot,
           tax_amount_idr, tax_rate_bps, tax_type,
-          status, idempotency_key
+          status, idempotency_key, origin
         )
-        VALUES ($1, $2, 'IDR_TO_USDC', $3, $4, $5, $6, $7, $8, 'PROCESSING', $9)
+        VALUES ($1, $2, 'IDR_TO_USDC', $3, $4, $5, $6, $7, $8, 'PROCESSING', $9, $10)
         RETURNING *
       `,
       [
@@ -931,7 +936,8 @@ async function reserveBuy(
         taxAmountIdr.toString(),
         taxRateBps,
         taxType,
-        idempotencyKey
+        idempotencyKey,
+        origin
       ]
     );
 
@@ -1378,7 +1384,8 @@ export async function beginSell(
   dynamicUserId: string,
   transactionHash: unknown,
   rawRateSnapshot: unknown,
-  rawSnapshotAt: unknown
+  rawSnapshotAt: unknown,
+  origin: TransactionOrigin = 'INDORAX'
 ): Promise<ConversionResponse> {
   const hash = requireTransactionHash(transactionHash);
 
@@ -1405,10 +1412,10 @@ export async function beginSell(
     `
       INSERT INTO conversions (
         account_id, direction, idr_amount, usdc_amount_atomic,
-        rate_snapshot, status, source_tx_hash, idempotency_key
+        rate_snapshot, status, source_tx_hash, idempotency_key, origin
       )
       VALUES (
-        $1, 'USDC_TO_IDR', NULL, NULL, $2, 'PENDING', $3, $4
+        $1, 'USDC_TO_IDR', NULL, NULL, $2, 'PENDING', $3, $4, $5
       )
       ON CONFLICT DO NOTHING
       RETURNING *
@@ -1417,7 +1424,8 @@ export async function beginSell(
       accountId,
       publishedSnapshot.rate,
       hash,
-      `sell:${hash}`
+      `sell:${hash}`,
+      origin
     ]
   );
 
@@ -1444,6 +1452,13 @@ export async function beginSell(
     }
   }
 
+  if (conversion.origin !== origin) {
+    throw new ConversionError(
+      'This transaction is associated with a different origin',
+      409
+    );
+  }
+
   const reconciled = await reconcileSell(
     conversion,
     account.embedded_wallet_address
@@ -1457,7 +1472,8 @@ export async function beginBuy(
   rawIdrAmount: unknown,
   idempotencyKeyValue: string | undefined,
   rawRateSnapshot: unknown,
-  rawSnapshotAt: unknown
+  rawSnapshotAt: unknown,
+  origin: TransactionOrigin = 'INDORAX'
 ): Promise<ConversionResponse> {
   let publishedSnapshot;
 
@@ -1519,6 +1535,12 @@ export async function beginBuy(
     ) {
       throw new ConversionError(
         'Idempotency key was already used for a different amount or rate',
+        409
+      );
+    }
+    if (existing.origin !== origin) {
+      throw new ConversionError(
+        'Idempotency key is associated with a different origin',
         409
       );
     }
@@ -1588,13 +1610,20 @@ export async function beginBuy(
     idrAmount,
     usdcAmount,
     ownerAccountId,
-    publishedSnapshot.rate
+    publishedSnapshot.rate,
+    origin
   );
 
   if (!reserved.created) {
     if (reserved.conversion.idr_amount !== idrAmount.toString()) {
       throw new ConversionError(
         'Idempotency key was already used for a different amount',
+        409
+      );
+    }
+    if (reserved.conversion.origin !== origin) {
+      throw new ConversionError(
+        'Idempotency key is associated with a different origin',
         409
       );
     }

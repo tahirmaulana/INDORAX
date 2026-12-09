@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { INDORAXX_CONFIG } from '@indoraxx/shared';
 import { verifyDynamicAccessToken } from './auth/dynamic.js';
+import { resolveTransactionOrigin } from './auth/smartdooit-origin.js';
 import {
   opSepoliaClient,
   readOnchainBalances
@@ -310,6 +311,11 @@ app.post('/api/conversions/sell', async (context) => {
     );
   }
 
+  const origin = resolveTransactionOrigin(context.req.raw.headers);
+  if (!origin) {
+    return context.json({ error: 'Invalid transaction origin.' }, 403);
+  }
+
   try {
     const body: unknown = await context.req
       .json()
@@ -323,7 +329,8 @@ app.post('/api/conversions/sell', async (context) => {
       identity.dynamicUserId,
       body.transactionHash,
       body.rateSnapshot,
-      body.snapshotAt
+      body.snapshotAt,
+      origin
     );
 
     return context.json(
@@ -360,6 +367,11 @@ app.post('/api/conversions/buy', async (context) => {
     );
   }
 
+  const origin = resolveTransactionOrigin(context.req.raw.headers);
+  if (!origin) {
+    return context.json({ error: 'Invalid transaction origin.' }, 403);
+  }
+
   try {
     const body: unknown = await context.req
       .json()
@@ -374,7 +386,8 @@ app.post('/api/conversions/buy', async (context) => {
       body.idrAmount,
       context.req.header('Idempotency-Key'),
       body.rateSnapshot,
-      body.snapshotAt
+      body.snapshotAt,
+      origin
     );
 
     return context.json(
@@ -491,6 +504,11 @@ app.post('/api/deposits', async (context) => {
     );
   }
 
+  const origin = resolveTransactionOrigin(context.req.raw.headers);
+  if (!origin) {
+    return context.json({ error: 'Invalid transaction origin.' }, 403);
+  }
+
   try {
     const body: unknown = await context.req
       .json()
@@ -531,7 +549,8 @@ app.post('/api/deposits', async (context) => {
       identity.dynamicUserId,
       email,
       amount,
-      idempotencyKey
+      idempotencyKey,
+      origin
     );
 
     await processDepositById(created.id);
@@ -653,6 +672,11 @@ app.post('/api/withdrawals', async (context) => {
     );
   }
 
+  const origin = resolveTransactionOrigin(context.req.raw.headers);
+  if (!origin) {
+    return context.json({ error: 'Invalid transaction origin.' }, 403);
+  }
+
   try {
     const body: unknown = await context.req
       .json()
@@ -693,7 +717,8 @@ app.post('/api/withdrawals', async (context) => {
       identity.dynamicUserId,
       email,
       amount,
-      idempotencyKey
+      idempotencyKey,
+      origin
     );
 
     await processWithdrawalById(created.id);

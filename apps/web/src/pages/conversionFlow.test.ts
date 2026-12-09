@@ -14,6 +14,7 @@ function conversion(
   return {
     id:
       '32edbd70-75f0-49ef-a15c-350de7ed7602',
+    origin: 'INDORAX',
     direction: 'IDR_TO_USDC',
     idrAmount: '18000',
     usdcAmountAtomic: '1000000',
