@@ -1,0 +1,132 @@
+.crypto-pay-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.crypto-pay-account {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.crypto-pay-link {
+  padding: 0;
+  border: 0;
+  color: var(--primary-dark);
+  background: transparent;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.crypto-pay-error {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid #f3c5c2;
+  border-radius: 10px;
+  color: #a4261d;
+  background: #fff7f6;
+  overflow-wrap: anywhere;
+}
+
+.crypto-pay-home {
+  justify-items: center;
+  text-align: center;
+}
+
+.crypto-pay-home p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.crypto-pay-home > strong {
+  color: #172f42;
+  font-size: 28px;
+}
+
+.crypto-pay-home button {
+  width: min(100%, 320px);
+  margin-top: 6px;
+}
+
+.crypto-pay-camera {
+  position: relative;
+  min-height: 300px;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #10202d;
+}
+
+.crypto-pay-camera video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.crypto-pay-scan-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 16px;
+  color: #fff;
+  text-align: center;
+  pointer-events: none;
+}
+
+.crypto-pay-scan-frame {
+  width: min(62vw, 260px);
+  aspect-ratio: 1;
+  border: 3px solid #fff;
+  border-radius: 18px;
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.18);
+}
+
+.crypto-pay-scan-overlay span {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.58);
+  font-size: 13px;
+}
+
+.crypto-pay-fixed-amount {
+  display: grid;
+  gap: 4px;
+}
+
+.crypto-pay-fixed-amount span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.crypto-pay-fixed-amount strong {
+  color: var(--primary-dark);
+  font-size: 26px;
+}
+
+.crypto-pay-result {
+  text-align: center;
+}
+
+.crypto-pay-success {
+  margin: 0;
+  color: #12804a;
+  font-weight: 600;
+}
+
+@media (max-width: 540px) {
+  .crypto-pay-account {
+    width: 100%;
+    justify-items: start;
+  }
+
+  .crypto-pay-camera {
+    min-height: 240px;
+  }
+}

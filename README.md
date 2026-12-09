@@ -10,7 +10,7 @@ INDORAX adalah dummy bursa testnet untuk mock-ledger IDR dan USDC di jaringan Op
 ## Struktur Proyek
 
 - `apps/web` - React dan Vite frontend.
-- `apps/mobile` - Expo QR scanner untuk Android dan iOS.
+- `apps/smartdooit` - implementasi Crypto Pay dan scanner QR XoPay.
 - `apps/api` - API Hono untuk autentikasi, sinkronisasi akun, saldo dompet,
 dan webhook Dynamic.
 - `apps/worker` - workspace worker konversi.
@@ -49,14 +49,13 @@ project token dari Railway. API berjalan di
 `https://indorax-api.up.railway.app`; pastikan origin web Railway tercantum di
 `CORS_ORIGINS` pada service API.
 
-## Pemindaian QR Crypto Pay
+## Crypto Pay
 
-Crypto Pay menampilkan tombol pemindai kamera saja. Setelah QR dipindai, API
-meminta XoPay memverifikasi QR dan mengambil nominal tetap serta identitas
-merchant sebelum membuat checkout. Halaman konfirmasi menampilkan nominal IDR
-dan jumlah USDC berdasarkan snapshot kurs aktif; PIN tetap dimasukkan di
-hosted checkout XoPay. QR dengan nominal bebas belum didukung karena alur ini
-tidak meminta nominal secara manual.
+Implementasi Crypto Pay berada di workspace `apps/smartdooit` dan dimuat pada
+route `/crypto-pay` di aplikasi web Indorax. Web hanya mendaftarkan menu dan
+route; kode scanner, autentikasi XoPay, dan alur pembayaran berada di
+`apps/smartdooit`. Scanner membaca QR melalui kamera browser, lalu pembayaran
+memakai akun dan saldo IDR XoPay. Origin web harus diizinkan oleh CORS XoPay.
 
 ## Persiapan lokal
 
@@ -83,6 +82,7 @@ Atur nilai environment di `.env` sebelum memulai layanan:
 | `OP_SEPOLIA_RPC_URL` | Endpoint RPC Optimism Sepolia yang digunakan untuk pembacaan on-chain. |
 | `CORS_ORIGINS` | Origin web yang dipisahkan koma dan diizinkan memanggil API, seperti `http://localhost:5173`. |
 | `VITE_API_URL` | URL dasar API untuk aplikasi web. Biarkan kosong saat API disajikan dari origin yang sama. |
+| `VITE_XOPAY_API_URL` | URL dasar API XoPay, termasuk `/api`; XoPay harus mengizinkan origin web Indorax melalui CORS. |
 | `XOPAY_PUBLIC_WITHDRAWAL_URL` | URL publik HTTPS XoPay `POST /api/partner/withdrawals`; tidak boleh memakai localhost atau private hostname. |
 | `XOPAY_PUBLIC_DEPOSIT_URL` | URL publik HTTPS XoPay `POST /api/partner/deposits`; tidak boleh memakai localhost atau private hostname. |
 | `INDORAX_WITHDRAWAL_API_KEY` | Bearer key acak minimal 32 karakter; nilainya harus sama dengan konfigurasi XoPay dan hanya disimpan di backend. |
@@ -92,6 +92,8 @@ Skema database ada di
 skema tersebut hanya ke database baru yang kosong, misalnya melalui Neon SQL Editor.
 Untuk database yang sudah berisi data, jalankan `pnpm run db:migrate` sebelum
 men-deploy versi API ini.
+Migrasi 010 menghapus tabel pembayaran Crypto Pay dan webhook DOOIT lama beserta
+datanya.
 
 Mulai API dan aplikasi web di terminal terpisah:
 
@@ -109,7 +111,6 @@ XoPay diproses oleh background processor di proses API.
 | Perintah | Deskripsi |
 | --- | --- |
 | `pnpm run dev:web` | Mulai frontend Vite. |
-| `pnpm run dev:mobile` | Mulai Expo QR scanner. |
 | `pnpm run dev:api` | Mulai API dalam mode watch. |
 | `pnpm run dev:worker` | Mulai worker dalam mode watch. |
 | `pnpm run build` | Build semua workspace. |

@@ -26,7 +26,7 @@ const DepositWithdrawalPage = lazy(() =>
   }))
 );
 const CryptoPaymentPage = lazy(() =>
-  import('./pages/CryptoPaymentPage').then((module) => ({
+  import('@indoraxx/smartdooit').then((module) => ({
     default: module.CryptoPaymentPage
   }))
 );

@@ -21,32 +21,6 @@ export const INDORAXX_CONFIG = {
 
 export type ConversionDirection = 'IDR_TO_USDC' | 'USDC_TO_IDR';
 
-export interface CryptoPaymentResolution {
-  fact: {
-    paymentId: string;
-    termsHash: string;
-    executionTermsHash: string;
-    evidenceDigest: string;
-    evidenceSchemaVersion: string;
-    closureReference: string;
-    factClass: 'SUCCESS' | 'FAILURE';
-    fiatAmount: string;
-    nativeTransactionReference: string;
-    observedAt: string;
-    closureAt: string;
-    validUntil: string;
-  };
-  pspSignature: string;
-  authorization: {
-    paymentId: string;
-    termsHash: string;
-    pspFactDigest: string;
-    outcome: 'RELEASE' | 'REFUND';
-    validUntil: string;
-    signature: string;
-  };
-}
-
 export type ConversionStatus =
   | 'PENDING'
   | 'PROCESSING'
