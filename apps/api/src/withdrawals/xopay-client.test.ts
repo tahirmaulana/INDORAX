@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  getXopayWithdrawalConfig,
   sendXopayWithdrawal,
   XopayWithdrawalError
 } from './xopay-client.js';
@@ -13,18 +14,18 @@ const request = {
 const testApiKey = 't'.repeat(48);
 
 function setConfiguration(): () => void {
-  const previousUrl = process.env.XOPAY_INTERNAL_WITHDRAWAL_URL;
+  const previousUrl = process.env.XOPAY_PUBLIC_WITHDRAWAL_URL;
   const previousKey = process.env.INDORAX_WITHDRAWAL_API_KEY;
 
-  process.env.XOPAY_INTERNAL_WITHDRAWAL_URL =
-    'https://xopay.example/api/internal/withdrawals';
+  process.env.XOPAY_PUBLIC_WITHDRAWAL_URL =
+    'https://xopay-tahir.up.railway.app/api/partner/withdrawals';
   process.env.INDORAX_WITHDRAWAL_API_KEY = testApiKey;
 
   return () => {
     if (previousUrl === undefined) {
-      delete process.env.XOPAY_INTERNAL_WITHDRAWAL_URL;
+      delete process.env.XOPAY_PUBLIC_WITHDRAWAL_URL;
     } else {
-      process.env.XOPAY_INTERNAL_WITHDRAWAL_URL = previousUrl;
+      process.env.XOPAY_PUBLIC_WITHDRAWAL_URL = previousUrl;
     }
 
     if (previousKey === undefined) {
@@ -38,10 +39,12 @@ function setConfiguration(): () => void {
 test('sends the withdrawal reference with the shared bearer key', async () => {
   const restoreConfiguration = setConfiguration();
   const originalFetch = globalThis.fetch;
+  let capturedUrl: string | null = null;
   let capturedAuthorization: string | null = null;
   let capturedBody: string | null = null;
 
-  globalThis.fetch = async (_input, init) => {
+  globalThis.fetch = async (input, init) => {
+    capturedUrl = String(input);
     capturedAuthorization = new Headers(init?.headers).get('Authorization');
     capturedBody = String(init?.body);
     return new Response(
@@ -59,10 +62,33 @@ test('sends the withdrawal reference with the shared bearer key', async () => {
 
   try {
     await sendXopayWithdrawal(request);
+    assert.equal(
+      capturedUrl,
+      'https://xopay-tahir.up.railway.app/api/partner/withdrawals'
+    );
     assert.equal(capturedAuthorization, `Bearer ${testApiKey}`);
     assert.deepEqual(JSON.parse(capturedBody ?? '{}'), request);
   } finally {
     globalThis.fetch = originalFetch;
+    restoreConfiguration();
+  }
+});
+
+test('requires the public HTTPS partner endpoint', () => {
+  const restoreConfiguration = setConfiguration();
+
+  try {
+    assert.ok(getXopayWithdrawalConfig());
+
+    for (const url of [
+      'http://xopay-tahir.up.railway.app/api/partner/withdrawals',
+      'https://xopay-tahir.railway.internal/api/partner/withdrawals',
+      'https://xopay-tahir.up.railway.app/api/internal/withdrawals'
+    ]) {
+      process.env.XOPAY_PUBLIC_WITHDRAWAL_URL = url;
+      assert.equal(getXopayWithdrawalConfig(), null);
+    }
+  } finally {
     restoreConfiguration();
   }
 });

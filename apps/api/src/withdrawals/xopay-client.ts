@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 export interface XopayWithdrawalRequest {
   withdrawalId: string;
   email: string;
@@ -30,7 +32,7 @@ interface XopayResponse {
 export function getXopayWithdrawalConfig():
   | XopayWithdrawalConfig
   | null {
-  const urlValue = process.env.XOPAY_INTERNAL_WITHDRAWAL_URL?.trim();
+  const urlValue = process.env.XOPAY_PUBLIC_WITHDRAWAL_URL?.trim();
   const apiKey = process.env.INDORAX_WITHDRAWAL_API_KEY?.trim();
 
   if (!urlValue || !apiKey || apiKey.length < 32) {
@@ -39,12 +41,20 @@ export function getXopayWithdrawalConfig():
 
   try {
     const url = new URL(urlValue);
-    const localHttp =
-      url.protocol === 'http:' &&
-      ['localhost', '127.0.0.1', '::1'].includes(url.hostname);
+    const hostname = url.hostname.toLowerCase();
+    const privateHostname =
+      hostname === 'localhost' ||
+      hostname.endsWith('.localhost') ||
+      hostname.endsWith('.local') ||
+      hostname.endsWith('.internal') ||
+      hostname.endsWith('.flycast');
 
     if (
-      (url.protocol !== 'https:' && !localHttp) ||
+      url.protocol !== 'https:' ||
+      !hostname.includes('.') ||
+      isIP(hostname) !== 0 ||
+      privateHostname ||
+      url.pathname !== '/api/partner/withdrawals' ||
       url.username ||
       url.password ||
       url.search ||
