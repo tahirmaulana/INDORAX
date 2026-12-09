@@ -102,6 +102,7 @@ CREATE TABLE public."idr_ledger_entries" (
   "wallet_id" uuid NOT NULL,
   "conversion_id" uuid,
   "withdrawal_id" uuid,
+  "deposit_id" uuid,
   "entry_type" text NOT NULL,
   "amount" bigint NOT NULL,
   "available_balance_after" bigint NOT NULL,
@@ -111,11 +112,39 @@ CREATE TABLE public."idr_ledger_entries" (
   CONSTRAINT "idr_ledger_entries_amount_check" CHECK (amount > 0),
   CONSTRAINT "idr_ledger_entries_available_balance_after_check" CHECK (available_balance_after >= 0),
   CONSTRAINT "idr_ledger_entries_entry_type_check" CHECK (entry_type = ANY (ARRAY['INITIAL_CREDIT'::text, 'RESERVE'::text, 'RELEASE'::text, 'DEBIT'::text, 'CREDIT'::text])),
-  CONSTRAINT "idr_ledger_entries_single_operation_check" CHECK (NOT (conversion_id IS NOT NULL AND withdrawal_id IS NOT NULL)),
+  CONSTRAINT "idr_ledger_entries_single_operation_check" CHECK (num_nonnulls(conversion_id, withdrawal_id, deposit_id) <= 1),
   CONSTRAINT "idr_ledger_entries_pkey" PRIMARY KEY (id),
   CONSTRAINT "idr_ledger_entries_reference_key_key" UNIQUE (reference_key),
   CONSTRAINT "idr_ledger_entries_reserved_balance_after_check" CHECK (reserved_balance_after >= 0),
   CONSTRAINT "idr_ledger_entries_withdrawal_id_fkey" FOREIGN KEY (withdrawal_id) REFERENCES idr_withdrawals(id) ON DELETE RESTRICT
+);
+
+CREATE TABLE public."idr_deposits" (
+  "id" uuid DEFAULT gen_random_uuid() NOT NULL,
+  "account_id" uuid NOT NULL,
+  "owner_account_id" uuid NOT NULL,
+  "customer_email" text NOT NULL,
+  "amount" bigint NOT NULL,
+  "idempotency_key" text NOT NULL,
+  "status" text DEFAULT 'PENDING'::text NOT NULL,
+  "attempts" integer DEFAULT 0 NOT NULL,
+  "next_attempt_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "lease_until" timestamp with time zone,
+  "last_error" text,
+  "failure_reason" text,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "completed_at" timestamp with time zone,
+  CONSTRAINT "idr_deposits_account_id_fkey" FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT,
+  CONSTRAINT "idr_deposits_amount_positive" CHECK (amount > 0),
+  CONSTRAINT "idr_deposits_attempts_nonnegative" CHECK (attempts >= 0),
+  CONSTRAINT "idr_deposits_completion_check" CHECK (status = 'COMPLETED'::text AND completed_at IS NOT NULL OR status <> 'COMPLETED'::text AND completed_at IS NULL),
+  CONSTRAINT "idr_deposits_distinct_accounts" CHECK (account_id <> owner_account_id),
+  CONSTRAINT "idr_deposits_failure_check" CHECK (status = 'FAILED'::text AND failure_reason IS NOT NULL OR status <> 'FAILED'::text AND failure_reason IS NULL),
+  CONSTRAINT "idr_deposits_idempotency_key_length" CHECK (length(idempotency_key) >= 1 AND length(idempotency_key) <= 128),
+  CONSTRAINT "idr_deposits_owner_account_id_fkey" FOREIGN KEY (owner_account_id) REFERENCES accounts(id) ON DELETE RESTRICT,
+  CONSTRAINT "idr_deposits_pkey" PRIMARY KEY (id),
+  CONSTRAINT "idr_deposits_status_check" CHECK (status = ANY (ARRAY['PENDING'::text, 'PROCESSING'::text, 'COMPLETED'::text, 'FAILED'::text]))
 );
 
 CREATE TABLE public."idr_wallets" (
@@ -158,6 +187,7 @@ CREATE TABLE public."treasury_delegations" (
 
 ALTER TABLE ONLY conversions ADD CONSTRAINT "conversions_account_id_fkey" FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT;
 ALTER TABLE ONLY idr_ledger_entries ADD CONSTRAINT "idr_ledger_entries_conversion_id_fkey" FOREIGN KEY (conversion_id) REFERENCES conversions(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY idr_ledger_entries ADD CONSTRAINT "idr_ledger_entries_deposit_id_fkey" FOREIGN KEY (deposit_id) REFERENCES idr_deposits(id) ON DELETE RESTRICT;
 ALTER TABLE ONLY idr_ledger_entries ADD CONSTRAINT "idr_ledger_entries_wallet_id_fkey" FOREIGN KEY (wallet_id) REFERENCES idr_wallets(id) ON DELETE RESTRICT;
 ALTER TABLE ONLY idr_wallets ADD CONSTRAINT "idr_wallets_account_id_fkey" FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT;
 ALTER TABLE ONLY treasury_delegations ADD CONSTRAINT "treasury_delegations_created_event_id_fkey" FOREIGN KEY (created_event_id) REFERENCES dynamic_webhook_events(event_id) ON DELETE RESTRICT;
@@ -173,6 +203,10 @@ CREATE INDEX conversions_status_created_at_idx ON public.conversions USING btree
 CREATE INDEX dynamic_webhook_events_name_created_idx ON public.dynamic_webhook_events USING btree (event_name, created_at DESC);
 CREATE INDEX idr_ledger_wallet_created_idx ON public.idr_ledger_entries USING btree (wallet_id, created_at DESC);
 CREATE INDEX idr_ledger_withdrawal_idx ON public.idr_ledger_entries USING btree (withdrawal_id, created_at DESC) WHERE (withdrawal_id IS NOT NULL);
+CREATE INDEX idr_ledger_deposit_idx ON public.idr_ledger_entries USING btree (deposit_id, created_at DESC) WHERE (deposit_id IS NOT NULL);
+CREATE INDEX idr_deposits_account_created_idx ON public.idr_deposits USING btree (account_id, created_at DESC);
+CREATE UNIQUE INDEX idr_deposits_account_idempotency_unique ON public.idr_deposits USING btree (account_id, idempotency_key);
+CREATE INDEX idr_deposits_ready_idx ON public.idr_deposits USING btree (status, next_attempt_at, created_at) WHERE (status = ANY (ARRAY['PENDING'::text, 'PROCESSING'::text]));
 CREATE INDEX idr_withdrawals_account_created_idx ON public.idr_withdrawals USING btree (account_id, created_at DESC);
 CREATE UNIQUE INDEX idr_withdrawals_account_idempotency_unique ON public.idr_withdrawals USING btree (account_id, idempotency_key);
 CREATE INDEX idr_withdrawals_ready_idx ON public.idr_withdrawals USING btree (status, next_attempt_at, created_at) WHERE (status = ANY (ARRAY['PENDING'::text, 'PROCESSING'::text]));

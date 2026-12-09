@@ -258,7 +258,7 @@ export function App() {
                   className="header-dropdown-item"
                   onClick={() => setMenuOpen(false)}
                 >
-                  Riwayat Pembayaran
+                  Riwayat Transaksi
                 </Link>
                 <Link
                   to="/wallet"
@@ -375,7 +375,7 @@ export function App() {
                 <path d="M12 7v5l3 2" />
               </svg>
             </span>
-            <span className="nav-label">Riwayat Pembayaran</span>
+            <span className="nav-label">Riwayat Transaksi</span>
           </NavLink>
 
           <NavLink className={navClass} to="/account" onClick={closeSidebar}>

@@ -94,6 +94,16 @@ export interface WithdrawalRecord {
   failureReason: string | null;
 }
 
+export interface DepositRecord {
+  id: string;
+  amount: number;
+  currency: 'IDR';
+  status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+  createdAt: string;
+  completedAt: string | null;
+  failureReason: string | null;
+}
+
 async function authenticatedRequest<T>(
   path: string,
   init?: RequestInit
@@ -302,4 +312,39 @@ export async function fetchWithdrawalHistory(): Promise<WithdrawalRecord[]> {
   }>('/api/withdrawals');
 
   return body.withdrawals;
+}
+
+export async function submitDeposit(
+  amount: number,
+  idempotencyKey: string
+): Promise<DepositRecord> {
+  const body = await authenticatedRequest<{
+    deposit: DepositRecord;
+  }>('/api/deposits', {
+    method: 'POST',
+    headers: {
+      'Idempotency-Key': idempotencyKey
+    },
+    body: JSON.stringify({ amount })
+  });
+
+  return body.deposit;
+}
+
+export async function fetchDepositStatus(
+  depositId: string
+): Promise<DepositRecord> {
+  const body = await authenticatedRequest<{
+    deposit: DepositRecord;
+  }>(`/api/deposits/${encodeURIComponent(depositId)}`);
+
+  return body.deposit;
+}
+
+export async function fetchDepositHistory(): Promise<DepositRecord[]> {
+  const body = await authenticatedRequest<{
+    deposits: DepositRecord[];
+  }>('/api/deposits');
+
+  return body.deposits;
 }

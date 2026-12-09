@@ -6,6 +6,12 @@ export interface XopayWithdrawalRequest {
   amount: string;
 }
 
+export interface XopayDepositRequest {
+  depositId: string;
+  email: string;
+  amount: string;
+}
+
 export class XopayWithdrawalError extends Error {
   constructor(
     public readonly code: string,
@@ -15,7 +21,16 @@ export class XopayWithdrawalError extends Error {
   }
 }
 
-interface XopayWithdrawalConfig {
+export class XopayDepositError extends Error {
+  constructor(
+    public readonly code: string,
+    public readonly retryable: boolean
+  ) {
+    super(code);
+  }
+}
+
+export interface XopayPartnerConfig {
   url: string;
   apiKey: string;
 }
@@ -29,18 +44,19 @@ interface XopayResponse {
   };
 }
 
-export function getXopayWithdrawalConfig():
-  | XopayWithdrawalConfig
-  | null {
-  const urlValue = process.env.XOPAY_PUBLIC_WITHDRAWAL_URL?.trim();
+function getXopayPartnerConfig(
+  urlValue: string | undefined,
+  path: string
+): XopayPartnerConfig | null {
+  const endpoint = urlValue?.trim();
   const apiKey = process.env.INDORAX_WITHDRAWAL_API_KEY?.trim();
 
-  if (!urlValue || !apiKey || apiKey.length < 32) {
+  if (!endpoint || !apiKey || apiKey.length < 32) {
     return null;
   }
 
   try {
-    const url = new URL(urlValue);
+    const url = new URL(endpoint);
     const hostname = url.hostname.toLowerCase();
     const privateHostname =
       hostname === 'localhost' ||
@@ -54,7 +70,7 @@ export function getXopayWithdrawalConfig():
       !hostname.includes('.') ||
       isIP(hostname) !== 0 ||
       privateHostname ||
-      url.pathname !== '/api/partner/withdrawals' ||
+      url.pathname !== path ||
       url.username ||
       url.password ||
       url.search ||
@@ -69,15 +85,31 @@ export function getXopayWithdrawalConfig():
   }
 }
 
-export async function sendXopayWithdrawal(
-  request: XopayWithdrawalRequest
+export function getXopayWithdrawalConfig():
+  | XopayPartnerConfig
+  | null {
+  return getXopayPartnerConfig(
+    process.env.XOPAY_PUBLIC_WITHDRAWAL_URL,
+    '/api/partner/withdrawals'
+  );
+}
+
+export function getXopayDepositConfig(): XopayPartnerConfig | null {
+  return getXopayPartnerConfig(
+    process.env.XOPAY_PUBLIC_DEPOSIT_URL,
+    '/api/partner/deposits'
+  );
+}
+
+async function sendXopayPartnerTransfer(
+  config: XopayPartnerConfig | null,
+  request: XopayWithdrawalRequest | XopayDepositRequest,
+  referenceKey: string,
+  createError: (code: string, retryable: boolean) => Error
 ): Promise<void> {
-  const config = getXopayWithdrawalConfig();
-
   if (!config) {
-    throw new XopayWithdrawalError('XOPAY_CONFIGURATION_UNAVAILABLE', true);
+    throw createError('XOPAY_CONFIGURATION_UNAVAILABLE', true);
   }
-
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10_000);
 
@@ -95,7 +127,7 @@ export async function sendXopayWithdrawal(
         signal: controller.signal
       });
     } catch {
-      throw new XopayWithdrawalError('XOPAY_NETWORK_ERROR', true);
+      throw createError('XOPAY_NETWORK_ERROR', true);
     }
 
     if (!response.ok) {
@@ -107,7 +139,7 @@ export async function sendXopayWithdrawal(
         response.status === 429 ||
         response.status >= 500;
 
-      throw new XopayWithdrawalError(
+      throw createError(
         `XOPAY_HTTP_${response.status}`,
         retryable
       );
@@ -118,18 +150,40 @@ export async function sendXopayWithdrawal(
     try {
       result = (await response.json()) as XopayResponse;
     } catch {
-      throw new XopayWithdrawalError('XOPAY_INVALID_RESPONSE', true);
+      throw createError('XOPAY_INVALID_RESPONSE', true);
     }
 
     if (
       result.ok !== true ||
-      result.transfer?.referenceKey !== request.withdrawalId ||
+      result.transfer?.referenceKey !== referenceKey ||
       result.transfer.status !== 'COMPLETED' ||
       result.transfer.amount !== request.amount
     ) {
-      throw new XopayWithdrawalError('XOPAY_RESPONSE_MISMATCH', true);
+      throw createError('XOPAY_RESPONSE_MISMATCH', true);
     }
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export async function sendXopayWithdrawal(
+  request: XopayWithdrawalRequest
+): Promise<void> {
+  await sendXopayPartnerTransfer(
+    getXopayWithdrawalConfig(),
+    request,
+    request.withdrawalId,
+    (code, retryable) => new XopayWithdrawalError(code, retryable)
+  );
+}
+
+export async function sendXopayDeposit(
+  request: XopayDepositRequest
+): Promise<void> {
+  await sendXopayPartnerTransfer(
+    getXopayDepositConfig(),
+    request,
+    request.depositId,
+    (code, retryable) => new XopayDepositError(code, retryable)
+  );
 }

@@ -11,6 +11,7 @@ test('selectMigrationFilenames filters non-migrations and sorts ascending', () =
     '003_conversion_tax.sql',
     '004_idr_withdrawals.sql',
     '005_withdrawal_owner_debit_stage.sql',
+    '006_idr_deposits.sql',
     'README.md',
     'schema.sql',
     '001_conversions.sql',
@@ -23,7 +24,8 @@ test('selectMigrationFilenames filters non-migrations and sorts ascending', () =
     '002_pending_sell_amounts.sql',
     '003_conversion_tax.sql',
     '004_idr_withdrawals.sql',
-    '005_withdrawal_owner_debit_stage.sql'
+    '005_withdrawal_owner_debit_stage.sql',
+    '006_idr_deposits.sql'
   ]);
 });
 
@@ -57,7 +59,8 @@ test('planMigrations skips recorded, baselines legacy present, and applies pendi
     '002_pending_sell_amounts.sql',
     '003_conversion_tax.sql',
     '004_idr_withdrawals.sql',
-    '005_withdrawal_owner_debit_stage.sql'
+    '005_withdrawal_owner_debit_stage.sql',
+    '006_idr_deposits.sql'
   ];
   const recorded = new Set(['001_conversions.sql']);
   const alreadyPresent = new Set(['002_pending_sell_amounts.sql']);
@@ -67,6 +70,7 @@ test('planMigrations skips recorded, baselines legacy present, and applies pendi
     { filename: '002_pending_sell_amounts.sql', action: 'baseline' },
     { filename: '003_conversion_tax.sql', action: 'apply' },
     { filename: '004_idr_withdrawals.sql', action: 'apply' },
-    { filename: '005_withdrawal_owner_debit_stage.sql', action: 'apply' }
+    { filename: '005_withdrawal_owner_debit_stage.sql', action: 'apply' },
+    { filename: '006_idr_deposits.sql', action: 'apply' }
   ]);
 });

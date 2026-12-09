@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  getXopayDepositConfig,
   getXopayWithdrawalConfig,
+  sendXopayDeposit,
   sendXopayWithdrawal,
+  XopayDepositError,
   XopayWithdrawalError
 } from './xopay-client.js';
 
@@ -12,6 +15,11 @@ const request = {
   amount: '2500'
 };
 const testApiKey = 't'.repeat(48);
+const depositRequest = {
+  depositId: 'c0a80123-4567-489a-8abc-1234567890ac',
+  email: 'customer@example.com',
+  amount: '2500'
+};
 
 function setConfiguration(): () => void {
   const previousUrl = process.env.XOPAY_PUBLIC_WITHDRAWAL_URL;
@@ -35,6 +43,97 @@ function setConfiguration(): () => void {
     }
   };
 }
+
+function setDepositConfiguration(): () => void {
+  const previousUrl = process.env.XOPAY_PUBLIC_DEPOSIT_URL;
+  const previousKey = process.env.INDORAX_WITHDRAWAL_API_KEY;
+
+  process.env.XOPAY_PUBLIC_DEPOSIT_URL =
+    'https://xopay-tahir.up.railway.app/api/partner/deposits';
+  process.env.INDORAX_WITHDRAWAL_API_KEY = testApiKey;
+
+  return () => {
+    if (previousUrl === undefined) {
+      delete process.env.XOPAY_PUBLIC_DEPOSIT_URL;
+    } else {
+      process.env.XOPAY_PUBLIC_DEPOSIT_URL = previousUrl;
+    }
+
+    if (previousKey === undefined) {
+      delete process.env.INDORAX_WITHDRAWAL_API_KEY;
+    } else {
+      process.env.INDORAX_WITHDRAWAL_API_KEY = previousKey;
+    }
+  };
+}
+
+test('sends deposit requests only to the configured public HTTPS partner endpoint', async () => {
+  const restoreConfiguration = setDepositConfiguration();
+  const originalFetch = globalThis.fetch;
+  let capturedUrl: string | null = null;
+  let capturedAuthorization: string | null = null;
+  let capturedBody: string | null = null;
+
+  globalThis.fetch = async (input, init) => {
+    capturedUrl = String(input);
+    capturedAuthorization = new Headers(init?.headers).get('Authorization');
+    capturedBody = String(init?.body);
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        transfer: {
+          referenceKey: depositRequest.depositId,
+          status: 'COMPLETED',
+          amount: depositRequest.amount
+        }
+      }),
+      { status: 201, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  try {
+    assert.ok(getXopayDepositConfig());
+    await sendXopayDeposit(depositRequest);
+    assert.equal(
+      capturedUrl,
+      'https://xopay-tahir.up.railway.app/api/partner/deposits'
+    );
+    assert.equal(capturedAuthorization, `Bearer ${testApiKey}`);
+    assert.deepEqual(JSON.parse(capturedBody ?? '{}'), depositRequest);
+
+    for (const url of [
+      'http://xopay-tahir.up.railway.app/api/partner/deposits',
+      'https://xopay-tahir.railway.internal/api/partner/deposits',
+      'https://xopay-tahir.up.railway.app/api/internal/deposits'
+    ]) {
+      process.env.XOPAY_PUBLIC_DEPOSIT_URL = url;
+      assert.equal(getXopayDepositConfig(), null);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    restoreConfiguration();
+  }
+});
+
+test('treats a definitive XoPay deposit rejection as non-retryable', async () => {
+  const restoreConfiguration = setDepositConfiguration();
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = async () => new Response('{}', { status: 404 });
+
+  try {
+    await assert.rejects(
+      sendXopayDeposit(depositRequest),
+      (error: unknown) =>
+        error instanceof XopayDepositError &&
+        error.code === 'XOPAY_HTTP_404' &&
+        !error.retryable
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    restoreConfiguration();
+  }
+});
 
 test('sends the withdrawal reference with the shared bearer key', async () => {
   const restoreConfiguration = setConfiguration();

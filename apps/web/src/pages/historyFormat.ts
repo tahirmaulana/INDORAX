@@ -1,6 +1,55 @@
-import type { ConversionRecord } from '../auth/api';
+import type {
+  ConversionRecord,
+  DepositRecord,
+  WithdrawalRecord
+} from '../auth/api';
 
-export type HistoryFilter = 'ALL' | 'IDR_TO_USDC' | 'USDC_TO_IDR';
+export type HistoryFilter =
+  | 'ALL'
+  | 'IDR_TO_USDC'
+  | 'USDC_TO_IDR'
+  | 'XOPAY_DEPOSIT'
+  | 'XOPAY_WITHDRAWAL';
+
+export type TransactionHistoryItem =
+  | { kind: 'CONVERSION'; record: ConversionRecord }
+  | { kind: 'DEPOSIT'; record: DepositRecord }
+  | { kind: 'WITHDRAWAL'; record: WithdrawalRecord };
+
+export function combineTransactionHistory(
+  conversions: ConversionRecord[],
+  deposits: DepositRecord[],
+  withdrawals: WithdrawalRecord[]
+): TransactionHistoryItem[] {
+  return [
+    ...conversions.map((record) => ({ kind: 'CONVERSION' as const, record })),
+    ...deposits.map((record) => ({ kind: 'DEPOSIT' as const, record })),
+    ...withdrawals.map((record) => ({ kind: 'WITHDRAWAL' as const, record }))
+  ].sort(
+    (left, right) =>
+      Date.parse(right.record.createdAt) - Date.parse(left.record.createdAt)
+  );
+}
+
+export function filterTransactionHistory(
+  records: TransactionHistoryItem[],
+  filter: HistoryFilter
+): TransactionHistoryItem[] {
+  if (filter === 'ALL') {
+    return records;
+  }
+
+  return records.filter((item) => {
+    if (item.kind === 'CONVERSION') {
+      return item.record.direction === filter;
+    }
+
+    return (
+      (item.kind === 'DEPOSIT' && filter === 'XOPAY_DEPOSIT') ||
+      (item.kind === 'WITHDRAWAL' && filter === 'XOPAY_WITHDRAWAL')
+    );
+  });
+}
 
 export function formatHistoryIdr(idrAmount: string | null): string {
   if (idrAmount === null) {
@@ -39,6 +88,10 @@ export function filterConversions(
 ): ConversionRecord[] {
   if (filter === 'ALL') {
     return records;
+  }
+
+  if (filter !== 'IDR_TO_USDC' && filter !== 'USDC_TO_IDR') {
+    return [];
   }
 
   return records.filter((record) => record.direction === filter);

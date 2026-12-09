@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { ConversionRecord } from '../auth/api';
+import type {
+  ConversionRecord,
+  DepositRecord,
+  WithdrawalRecord
+} from '../auth/api';
 import {
+  combineTransactionHistory,
   estimateBuyBreakdown,
   estimateSellBreakdown,
   filterConversions,
+  filterTransactionHistory,
   formatHistoryIdr,
   formatHistoryRate,
   formatHistoryUsdc,
@@ -67,6 +73,55 @@ test('filters conversion records by direction', () => {
   assert.deepEqual(filterConversions(all, 'ALL'), [buy, sell]);
   assert.deepEqual(filterConversions(all, 'IDR_TO_USDC'), [buy]);
   assert.deepEqual(filterConversions(all, 'USDC_TO_IDR'), [sell]);
+});
+
+test('combines and filters conversion, deposit, and withdrawal history by time', () => {
+  const conversion = makeRecord({
+    id: 'conversion-1',
+    direction: 'USDC_TO_IDR',
+    createdAt: '2026-12-05T00:00:00.000Z'
+  });
+  const deposit: DepositRecord = {
+    id: 'deposit-1',
+    amount: 25_000,
+    currency: 'IDR',
+    status: 'COMPLETED',
+    createdAt: '2026-12-05T00:00:02.000Z',
+    completedAt: '2026-12-05T00:00:03.000Z',
+    failureReason: null
+  };
+  const withdrawal: WithdrawalRecord = {
+    id: 'withdrawal-1',
+    amount: 15_000,
+    currency: 'IDR',
+    status: 'PROCESSING',
+    createdAt: '2026-12-05T00:00:01.000Z',
+    completedAt: null,
+    failureReason: null
+  };
+
+  const combined = combineTransactionHistory(
+    [conversion],
+    [deposit],
+    [withdrawal]
+  );
+
+  assert.deepEqual(
+    combined.map((item) => `${item.kind}:${item.record.id}`),
+    ['DEPOSIT:deposit-1', 'WITHDRAWAL:withdrawal-1', 'CONVERSION:conversion-1']
+  );
+  assert.deepEqual(
+    filterTransactionHistory(combined, 'XOPAY_DEPOSIT'),
+    [{ kind: 'DEPOSIT', record: deposit }]
+  );
+  assert.deepEqual(
+    filterTransactionHistory(combined, 'XOPAY_WITHDRAWAL'),
+    [{ kind: 'WITHDRAWAL', record: withdrawal }]
+  );
+  assert.deepEqual(
+    filterTransactionHistory(combined, 'USDC_TO_IDR'),
+    [{ kind: 'CONVERSION', record: conversion }]
+  );
 });
 
 test('extracts and shortens conversion transaction hashes', () => {

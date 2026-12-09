@@ -5,17 +5,26 @@ import { INDORAXX_CONFIG } from '@indoraxx/shared';
 import {
   fetchConversionHistory,
   fetchConversionStatus,
+  fetchDepositHistory,
+  fetchDepositStatus,
+  fetchWithdrawalHistory,
+  fetchWithdrawalStatus,
   synchronizeAuthenticatedAccount,
-  type ConversionRecord
+  type ConversionRecord,
+  type DepositRecord,
+  type WithdrawalRecord
 } from '../auth/api';
 import {
-  filterConversions,
+  combineTransactionHistory,
+  filterTransactionHistory,
+  formatHistoryIdr,
   formatHistoryRate,
   formatHistoryUsdc,
   getConversionTxHash,
   getHistoryIdrBreakdown,
   shortenTxHash,
-  type HistoryFilter
+  type HistoryFilter,
+  type TransactionHistoryItem
 } from './historyFormat';
 
 function formatTimestamp(iso: string): string {
@@ -50,11 +59,21 @@ function getStatusClass(status: ConversionRecord['status']): string {
   }
 }
 
+async function loadTransactionHistory(): Promise<TransactionHistoryItem[]> {
+  const [conversions, deposits, withdrawals] = await Promise.all([
+    fetchConversionHistory(),
+    fetchDepositHistory(),
+    fetchWithdrawalHistory()
+  ]);
+
+  return combineTransactionHistory(conversions, deposits, withdrawals);
+}
+
 export function HistoryPage() {
   const { user, primaryWallet } = useDynamicContext();
   const isAuthenticated = Boolean(user);
   const walletAddress = primaryWallet?.address ?? null;
-  const [records, setRecords] = useState<ConversionRecord[]>([]);
+  const [records, setRecords] = useState<TransactionHistoryItem[]>([]);
   const [filter, setFilter] = useState<HistoryFilter>('ALL');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -75,10 +94,10 @@ export function HistoryPage() {
     setErrorMessage(null);
 
     void synchronizeAuthenticatedAccount(walletAddress)
-      .then(() => fetchConversionHistory())
-      .then((conversions) => {
+      .then(loadTransactionHistory)
+      .then((history) => {
         if (!cancelled) {
-          setRecords(conversions);
+          setRecords(history);
         }
       })
       .catch((error: unknown) => {
@@ -86,7 +105,7 @@ export function HistoryPage() {
           setErrorMessage(
             error instanceof Error
               ? error.message
-              : 'Gagal memuat riwayat pembayaran.'
+              : 'Gagal memuat riwayat transaksi.'
           );
         }
       })
@@ -111,31 +130,57 @@ export function HistoryPage() {
 
     try {
       await synchronizeAuthenticatedAccount(primaryWallet.address);
-      const conversions = await fetchConversionHistory();
-      setRecords(conversions);
+      setRecords(await loadTransactionHistory());
     } catch (error: unknown) {
       setErrorMessage(
         error instanceof Error
           ? error.message
-          : 'Gagal memuat ulang riwayat pembayaran.'
+          : 'Gagal memuat ulang riwayat transaksi.'
       );
     } finally {
       setRefreshing(false);
     }
   }
 
-  async function handleReconcile(conversionId: string): Promise<void> {
+  async function handleReconcile(
+    item: TransactionHistoryItem
+  ): Promise<void> {
+    const requestId = `${item.kind}:${item.record.id}`;
+
     if (reconcilingId !== null) {
       return;
     }
 
-    setReconcilingId(conversionId);
+    setReconcilingId(requestId);
     setErrorMessage(null);
 
     try {
-      const updated = await fetchConversionStatus(conversionId);
+      let updated: TransactionHistoryItem;
+
+      if (item.kind === 'CONVERSION') {
+        updated = {
+          kind: 'CONVERSION',
+          record: await fetchConversionStatus(item.record.id)
+        };
+      } else if (item.kind === 'DEPOSIT') {
+        updated = {
+          kind: 'DEPOSIT',
+          record: await fetchDepositStatus(item.record.id)
+        };
+      } else {
+        updated = {
+          kind: 'WITHDRAWAL',
+          record: await fetchWithdrawalStatus(item.record.id)
+        };
+      }
+
       setRecords((current) =>
-        current.map((item) => (item.id === updated.id ? updated : item))
+        current.map((record) =>
+          record.kind === updated.kind &&
+          record.record.id === updated.record.id
+            ? updated
+            : record
+        )
       );
     } catch (error: unknown) {
       setErrorMessage(
@@ -148,17 +193,17 @@ export function HistoryPage() {
     }
   }
 
-  const filteredRecords = filterConversions(records, filter);
+  const filteredRecords = filterTransactionHistory(records, filter);
   const decimals = INDORAXX_CONFIG.token.decimals;
 
   return (
     <section>
       <div className="page-heading">
         <p className="page-kicker">INDORAX</p>
-        <h1>Riwayat Pembayaran</h1>
+        <h1>Riwayat Transaksi</h1>
         <p>
-          Pantau riwayat transaksi pembelian dan penjualan USDC Anda di jaringan{' '}
-          {INDORAXX_CONFIG.network.name}.
+          Pantau pembelian dan penjualan USDC serta setoran dari XoPay dan
+          penarikan ke XoPay.
         </p>
       </div>
 
@@ -169,43 +214,32 @@ export function HistoryPage() {
       )}
 
       <div className="history-toolbar">
-        <div className="history-filter-group" role="group" aria-label="Filter tipe transaksi">
-          <button
-            type="button"
-            className={
-              filter === 'ALL'
-                ? 'history-filter-btn history-filter-btn-active'
-                : 'history-filter-btn'
-            }
-            aria-pressed={filter === 'ALL'}
-            onClick={() => setFilter('ALL')}
-          >
-            Semua
-          </button>
-          <button
-            type="button"
-            className={
-              filter === 'IDR_TO_USDC'
-                ? 'history-filter-btn history-filter-btn-active'
-                : 'history-filter-btn'
-            }
-            aria-pressed={filter === 'IDR_TO_USDC'}
-            onClick={() => setFilter('IDR_TO_USDC')}
-          >
-            Beli USDC
-          </button>
-          <button
-            type="button"
-            className={
-              filter === 'USDC_TO_IDR'
-                ? 'history-filter-btn history-filter-btn-active'
-                : 'history-filter-btn'
-            }
-            aria-pressed={filter === 'USDC_TO_IDR'}
-            onClick={() => setFilter('USDC_TO_IDR')}
-          >
-            Jual USDC
-          </button>
+        <div
+          className="history-filter-group"
+          role="group"
+          aria-label="Filter tipe transaksi"
+        >
+          {([
+            ['ALL', 'Semua'],
+            ['IDR_TO_USDC', 'Beli USDC'],
+            ['USDC_TO_IDR', 'Jual USDC'],
+            ['XOPAY_DEPOSIT', 'Deposit XoPay'],
+            ['XOPAY_WITHDRAWAL', 'Withdrawal XoPay']
+          ] as const).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className={
+                filter === value
+                  ? 'history-filter-btn history-filter-btn-active'
+                  : 'history-filter-btn'
+              }
+              aria-pressed={filter === value}
+              onClick={() => setFilter(value)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
         <button
@@ -236,45 +270,63 @@ export function HistoryPage() {
             {loading ? (
               <tr>
                 <td colSpan={8} className="history-empty">
-                  Memuat riwayat pembayaran...
+                  Memuat riwayat transaksi...
                 </td>
               </tr>
             ) : filteredRecords.length === 0 ? (
               <tr>
                 <td colSpan={8} className="history-empty">
-                  Belum ada riwayat pembayaran.{' '}
+                  Belum ada riwayat transaksi.{' '}
                   <Link to="/funds" className="instant-info-link">
-                    Mulai di Beli / Jual USDC Instan
+                    Mulai transaksi di Beli / Jual USDC Instan
                   </Link>
                 </td>
               </tr>
             ) : (
-              filteredRecords.map((row, index) => {
-                const txHash = getConversionTxHash(row);
-                const isBuy = row.direction === 'IDR_TO_USDC';
+              filteredRecords.map((item, index) => {
+                const conversion =
+                  item.kind === 'CONVERSION' ? item.record : null;
+                const record = item.record;
+                const txHash = conversion
+                  ? getConversionTxHash(conversion)
+                  : null;
+                const idrBreakdown = conversion
+                  ? getHistoryIdrBreakdown(conversion)
+                  : null;
+                const typeLabel =
+                  item.kind === 'DEPOSIT'
+                    ? 'Deposit dari XoPay'
+                    : item.kind === 'WITHDRAWAL'
+                      ? 'Withdrawal ke XoPay'
+                      : item.record.direction === 'IDR_TO_USDC'
+                        ? 'Beli USDC'
+                        : 'Jual USDC';
+                const badgeClass =
+                  item.kind === 'DEPOSIT'
+                    ? 'history-badge history-badge-buy'
+                    : item.kind === 'WITHDRAWAL'
+                      ? 'history-badge history-badge-sell'
+                      : item.record.direction === 'USDC_TO_IDR'
+                        ? 'history-badge history-badge-sell'
+                        : 'history-badge history-badge-buy';
                 const isPending =
-                  row.status === 'PENDING' || row.status === 'PROCESSING';
-                const idrBreakdown = getHistoryIdrBreakdown(row);
+                  record.status === 'PENDING' ||
+                  record.status === 'PROCESSING';
+                const reconcileId = `${item.kind}:${record.id}`;
+                const idrAmount =
+                  item.kind === 'CONVERSION'
+                    ? idrBreakdown?.netFormatted ?? 'Menunggu konfirmasi'
+                    : formatHistoryIdr(String(item.record.amount));
 
                 return (
-                  <tr key={row.id}>
+                  <tr key={reconcileId}>
                     <td>{index + 1}</td>
-                    <td>{formatTimestamp(row.completedAt ?? row.createdAt)}</td>
+                    <td>{formatTimestamp(record.completedAt ?? record.createdAt)}</td>
                     <td>
-                      <span
-                        className={
-                          isBuy
-                            ? 'history-badge history-badge-buy'
-                            : 'history-badge history-badge-sell'
-                        }
-                      >
-                        {isBuy ? 'Beli USDC' : 'Jual USDC'}
-                      </span>
+                      <span className={badgeClass}>{typeLabel}</span>
                     </td>
                     <td>
-                      {idrBreakdown === null ? (
-                        'Menunggu konfirmasi'
-                      ) : (
+                      {idrBreakdown ? (
                         <div className="history-idr-breakdown">
                           <div className="history-idr-row">
                             <span>{idrBreakdown.grossLabel}</span>
@@ -289,30 +341,43 @@ export function HistoryPage() {
                             <strong>{idrBreakdown.netFormatted}</strong>
                           </div>
                         </div>
+                      ) : (
+                        idrAmount
                       )}
                     </td>
-                    <td>{formatHistoryUsdc(row.usdcAmountAtomic, decimals)}</td>
-                    <td>{formatHistoryRate(row.rateSnapshot)}</td>
+                    <td>
+                      {conversion
+                        ? formatHistoryUsdc(
+                            conversion.usdcAmountAtomic,
+                            decimals
+                          )
+                        : '—'}
+                    </td>
+                    <td>
+                      {conversion
+                        ? formatHistoryRate(conversion.rateSnapshot)
+                        : '—'}
+                    </td>
                     <td>
                       <div className="history-status-cell">
-                        <span className={getStatusClass(row.status)}>
-                          {getStatusLabel(row.status)}
+                        <span className={getStatusClass(record.status)}>
+                          {getStatusLabel(record.status)}
                         </span>
                         {isPending && (
                           <button
                             type="button"
                             className="history-reconcile-btn"
                             disabled={reconcilingId !== null}
-                            onClick={() => void handleReconcile(row.id)}
+                            onClick={() => void handleReconcile(item)}
                           >
-                            {reconcilingId === row.id
+                            {reconcilingId === reconcileId
                               ? 'Memeriksa...'
                               : 'Cek Status'}
                           </button>
                         )}
-                        {row.status === 'FAILED' && row.failureReason && (
+                        {record.status === 'FAILED' && record.failureReason && (
                           <small className="history-failure-note">
-                            {row.failureReason}
+                            {record.failureReason}
                           </small>
                         )}
                       </div>

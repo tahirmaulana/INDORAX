@@ -797,7 +797,7 @@ export function FundsPage() {
         </Link>{' '}
         atau lihat{' '}
         <Link to="/history" className="instant-info-link">
-          Riwayat Pembayaran
+          Riwayat Transaksi
         </Link>
         .
       </div>

@@ -27,6 +27,15 @@ import {
   stopMarketRates
 } from './rates/tokocrypto.js';
 import {
+  createDeposit,
+  DepositError,
+  getDeposit,
+  listDeposits,
+  processDepositById,
+  startDepositProcessor,
+  stopDepositProcessor
+} from './deposits/service.js';
+import {
   createWithdrawal,
   getWithdrawal,
   listWithdrawals,
@@ -468,6 +477,168 @@ app.get('/api/conversions/:conversionId', async (context) => {
   }
 });
 
+app.post('/api/deposits', async (context) => {
+  let identity;
+
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json(
+      { error: 'Authentication required' },
+      401
+    );
+  }
+
+  try {
+    const body: unknown = await context.req
+      .json()
+      .catch(() => null);
+
+    if (!isRequestBody(body)) {
+      return context.json({ error: 'Invalid JSON body' }, 400);
+    }
+
+    const amount = parseWithdrawalAmount(body.amount);
+    const email = normalizeWithdrawalEmail(identity.email);
+    const idempotencyKey = parseWithdrawalIdempotencyKey(
+      context.req.header('Idempotency-Key')
+    );
+
+    if (!amount) {
+      return context.json(
+        { error: 'amount must be a positive safe integer in IDR' },
+        400
+      );
+    }
+
+    if (!email) {
+      return context.json(
+        { error: 'A valid account email is required for deposit' },
+        409
+      );
+    }
+
+    if (!idempotencyKey) {
+      return context.json(
+        { error: 'A valid Idempotency-Key header is required' },
+        400
+      );
+    }
+
+    const created = await createDeposit(
+      identity.dynamicUserId,
+      email,
+      amount,
+      idempotencyKey
+    );
+
+    await processDepositById(created.id);
+
+    const deposit = await getDeposit(
+      identity.dynamicUserId,
+      created.id
+    );
+
+    if (!deposit) {
+      throw new Error('Created deposit could not be read');
+    }
+
+    return context.json(
+      { deposit },
+      deposit.status === 'PENDING' ||
+        deposit.status === 'PROCESSING'
+        ? 202
+        : 200
+    );
+  } catch (error) {
+    if (error instanceof DepositError) {
+      return context.json(
+        { error: error.message },
+        error.statusCode
+      );
+    }
+
+    console.error('[indoraxx-api] deposit request failed', error);
+    return context.json(
+      { error: 'Deposit could not be processed' },
+      500
+    );
+  }
+});
+
+app.get('/api/deposits', async (context) => {
+  let identity;
+
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json(
+      { error: 'Authentication required' },
+      401
+    );
+  }
+
+  try {
+    const deposits = await listDeposits(identity.dynamicUserId);
+
+    return context.json({ deposits });
+  } catch (error) {
+    console.error('[indoraxx-api] deposit history failed', error);
+    return context.json(
+      { error: 'Deposit history could not be read' },
+      500
+    );
+  }
+});
+
+app.get('/api/deposits/:depositId', async (context) => {
+  let identity;
+
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json(
+      { error: 'Authentication required' },
+      401
+    );
+  }
+
+  const depositId = context.req.param('depositId');
+
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      depositId
+    )
+  ) {
+    return context.json({ error: 'Invalid deposit ID' }, 400);
+  }
+
+  try {
+    const deposit = await getDeposit(
+      identity.dynamicUserId,
+      depositId
+    );
+
+    if (!deposit) {
+      return context.json({ error: 'Deposit not found' }, 404);
+    }
+
+    return context.json({ deposit });
+  } catch (error) {
+    console.error('[indoraxx-api] deposit status failed', error);
+    return context.json(
+      { error: 'Deposit status could not be read' },
+      500
+    );
+  }
+});
+
 app.post('/api/withdrawals', async (context) => {
   let identity;
 
@@ -703,6 +874,7 @@ app.onError((error, context) => {
 const port = Number(process.env.PORT ?? 4000);
 
 await startMarketRates();
+startDepositProcessor();
 startWithdrawalProcessor();
 
 serve({
@@ -723,6 +895,7 @@ async function shutdown(
   );
 
   stopMarketRates();
+  stopDepositProcessor();
   stopWithdrawalProcessor();
   await database.end();
   process.exit(0);

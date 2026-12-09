@@ -1008,7 +1008,7 @@ input:focus-visible {
   margin: 0;
 }
 
-/* Riwayat Pembayaran */
+/* Riwayat Transaksi */
 .history-toolbar {
   display: flex;
   align-items: center;
