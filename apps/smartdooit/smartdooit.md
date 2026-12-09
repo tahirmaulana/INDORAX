@@ -131,6 +131,35 @@ Sebelum menjalankan versi API yang menyimpan asal transaksi, terapkan migration 
 - Dockerfile frontend meneruskan `VITE_SMARTDOOIT_API_URL` ke Vite build.
 - Atur `SMARTDOOIT_CORS_ORIGINS` ke origin frontend yang digunakan, termasuk `http://localhost:5173` untuk pengembangan lokal.
 
+#### Deploy Worker secara manual
+
+Deployment Worker dilakukan manual dari root repository, bukan otomatis saat push. File `apps/smartdooit/api/.env` harus berisi `Cloudflare_Account_ID`, `Cloudflare_Account_API_Token`, `SMARTDOOIT_INTERNAL_API_KEY`, dan `SMARTDOOIT_SESSION_ENCRYPTION_KEY`. File tersebut diabaikan Git; jangan commit atau membagikan nilainya.
+
+Gunakan PowerShell untuk memuat kredensial lokal, deploy source, lalu mengirim hanya secret runtime yang diperlukan:
+
+```powershell
+$values = @{}
+Get-Content 'apps\smartdooit\api\.env' | ForEach-Object {
+  if ($_ -match '^\s*([^#=]+)\s*=\s*(.*)$') {
+    $values[$matches[1].Trim()] = $matches[2].Trim()
+  }
+}
+$env:CLOUDFLARE_ACCOUNT_ID = $values['Cloudflare_Account_ID']
+$env:CLOUDFLARE_API_TOKEN = $values['Cloudflare_Account_API_Token']
+
+npm exec --yes --package=wrangler@4 -- wrangler deploy `
+  --config apps/smartdooit/api/wrangler.jsonc
+
+$secrets = @{
+  SMARTDOOIT_INTERNAL_API_KEY = $values['SMARTDOOIT_INTERNAL_API_KEY']
+  SMARTDOOIT_SESSION_ENCRYPTION_KEY = $values['SMARTDOOIT_SESSION_ENCRYPTION_KEY']
+} | ConvertTo-Json -Compress
+$secrets | npm exec --yes --package=wrangler@4 -- wrangler secret bulk `
+  --config apps/smartdooit/api/wrangler.jsonc
+```
+
+Setelah deploy, periksa `https://smartdooit.maulanataheer.workers.dev/api/health`; respons yang diharapkan adalah HTTP 200 dengan status `ok`.
+
 XoPay tetap mengelola akun, saldo, QR, dan transaksi. Rute `/api/deposits` serta `/api/withdrawals` pada `apps/api` tetap melayani alur deposit dan withdrawal Indorax.
 
 ## Pengujian
