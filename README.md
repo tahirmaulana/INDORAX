@@ -10,6 +10,7 @@ INDORAX adalah dummy bursa testnet untuk mock-ledger IDR dan USDC di jaringan Op
 ## Struktur Proyek
 
 - `apps/web` - React dan Vite frontend.
+- `apps/mobile` - Expo QR scanner untuk Android dan iOS.
 - `apps/api` - API Hono untuk autentikasi, sinkronisasi akun, saldo dompet,
 dan webhook Dynamic.
 - `apps/worker` - workspace worker konversi.
@@ -47,6 +48,23 @@ setelah CI berhasil untuk push ke `main`, dan dapat dijalankan manual dari tab
 project token dari Railway. API berjalan di
 `https://indorax-api.up.railway.app`; pastikan origin web Railway tercantum di
 `CORS_ORIGINS` pada service API.
+
+## Pemindaian QR Crypto Pay
+
+Web menggunakan `@zxing/browser` untuk pemindaian melalui kamera browser.
+Aplikasi Expo di `apps/mobile` menggunakan `expo-camera` dan dapat dibuka dari
+web untuk memindai QR, lalu mengembalikan hasilnya ke Crypto Pay. Hasil scan
+hanya mengisi QR pada halaman web; pembayaran tidak dimulai otomatis.
+
+Origin callback default adalah
+`https://indorax-tahir.up.railway.app`. Untuk pengembangan lokal, salin
+`apps/mobile/.env.example` ke `apps/mobile/.env` dan atur
+`EXPO_PUBLIC_INDORAX_WEB_ORIGINS` ke origin web yang dapat dijangkau perangkat
+(misalnya alamat IP LAN komputer pada port Vite `5173`). Hanya origin yang
+terdaftar yang dapat menerima hasil scan. Jalankan web dan scanner dengan
+`pnpm run dev:web` dan `pnpm run dev:mobile`; untuk menguji deep link
+`indorax://`, jalankan build native dengan
+`pnpm --filter @indoraxx/mobile android` (atau `ios` di macOS), bukan Expo Go.
 
 ## Persiapan lokal
 
@@ -99,6 +117,7 @@ XoPay diproses oleh background processor di proses API.
 | Perintah | Deskripsi |
 | --- | --- |
 | `pnpm run dev:web` | Mulai frontend Vite. |
+| `pnpm run dev:mobile` | Mulai Expo QR scanner. |
 | `pnpm run dev:api` | Mulai API dalam mode watch. |
 | `pnpm run dev:worker` | Mulai worker dalam mode watch. |
 | `pnpm run build` | Build semua workspace. |

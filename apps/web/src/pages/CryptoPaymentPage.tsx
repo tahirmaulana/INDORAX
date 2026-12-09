@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useDynamicContext } from '@dynamic-labs/sdk-react-core';
+import { BrowserQRCodeReader, type IScannerControls } from '@zxing/browser';
 import {
   createPublicClient,
   defineChain,
@@ -95,6 +96,24 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Crypto Pay tidak dapat diproses.';
 }
 
+function getCameraErrorMessage(error: unknown): string {
+  if (!window.isSecureContext) {
+    return 'Pemindaian kamera memerlukan koneksi HTTPS.';
+  }
+  if (error instanceof Error) {
+    if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
+      return 'Izin kamera ditolak. Izinkan akses kamera di browser lalu coba lagi.';
+    }
+    if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
+      return 'Kamera tidak ditemukan pada perangkat ini.';
+    }
+    if (error.name === 'NotReadableError' || error.name === 'TrackStartError') {
+      return 'Kamera sedang digunakan aplikasi lain.';
+    }
+  }
+  return 'Kamera tidak dapat dibuka. Anda tetap bisa menempel payload QR secara manual.';
+}
+
 function getPendingLockHash(paymentId: string): string {
   try {
     return window.sessionStorage.getItem(`crypto-pay-lock:${paymentId}`) ?? '';
@@ -141,6 +160,7 @@ function buildFundingTerms(terms: Record<string, string>) {
 export function CryptoPaymentPage() {
   const { user, primaryWallet } = useDynamicContext();
   const [qr, setQr] = useState('');
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [amount, setAmount] = useState('');
   const [payment, setPayment] = useState<CryptoPaymentRecord | null>(null);
   const [pendingLockHash, setPendingLockHash] = useState('');
@@ -149,6 +169,82 @@ export function CryptoPaymentPage() {
   const [history, setHistory] = useState<CryptoPaymentRecord[]>([]);
   const pollingRef = useRef(false);
   const checkoutWindowRef = useRef<Window | null>(null);
+  const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
+  const scannerControlsRef = useRef<IScannerControls | null>(null);
+
+  useEffect(() => {
+    const currentUrl = new URL(window.location.href);
+    const scannedQr = currentUrl.searchParams.get('cryptoPayQr');
+    if (!scannedQr) {
+      return;
+    }
+    setQr(scannedQr);
+    setError('');
+    currentUrl.searchParams.delete('cryptoPayQr');
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!cameraOpen || payment || !user) {
+      return;
+    }
+    let cancelled = false;
+    let controls: IScannerControls | null = null;
+    const reader = new BrowserQRCodeReader();
+    const startScanning = async () => {
+      try {
+        if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+          throw new Error('Camera access requires HTTPS and browser media support.');
+        }
+        const video = cameraVideoRef.current;
+        if (!video) {
+          throw new Error('Camera preview is unavailable.');
+        }
+        controls = await reader.decodeFromConstraints(
+          {
+            audio: false,
+            video: { facingMode: { ideal: 'environment' } }
+          },
+          video,
+          (result, _scanError, scanControls) => {
+            if (!result || cancelled) {
+              return;
+            }
+            const scannedQr = result.getText().trim();
+            if (!scannedQr) {
+              return;
+            }
+            scanControls.stop();
+            controls?.stop();
+            setQr(scannedQr);
+            setCameraOpen(false);
+            setError('');
+          }
+        );
+        scannerControlsRef.current = controls;
+        if (cancelled) {
+          controls.stop();
+          scannerControlsRef.current = null;
+        }
+      } catch (cameraError) {
+        if (!cancelled) {
+          setCameraOpen(false);
+          setError(getCameraErrorMessage(cameraError));
+        }
+      }
+    };
+    void startScanning();
+    return () => {
+      cancelled = true;
+      controls?.stop();
+      scannerControlsRef.current?.stop();
+      scannerControlsRef.current = null;
+    };
+  }, [cameraOpen, payment, user]);
 
   useEffect(() => {
     if (!payment || !isTerminal(payment)) {
@@ -236,6 +332,7 @@ export function CryptoPaymentPage() {
     }
 
     setBusy(true);
+    setCameraOpen(false);
     setError('');
     try {
       const created = await createCryptoPayment(
@@ -263,6 +360,14 @@ export function CryptoPaymentPage() {
     checkoutWindow.opener = null;
     checkoutWindowRef.current = checkoutWindow;
     checkoutWindow.location.href = url;
+  }
+
+  function openNativeQrScanner(): void {
+    const returnUrl = new URL(window.location.href);
+    returnUrl.searchParams.delete('cryptoPayQr');
+    const scannerUrl = new URL('indorax://crypto-pay/scan');
+    scannerUrl.searchParams.set('returnUrl', returnUrl.toString());
+    window.location.assign(scannerUrl.toString());
   }
 
   async function performUsdcLock(): Promise<void> {
@@ -443,16 +548,56 @@ export function CryptoPaymentPage() {
       {!payment && (
         <div className="crypto-pay-card">
           <label htmlFor="crypto-qr">QR XoPay merchant</label>
+          {!cameraOpen ? (
+            <div className="crypto-pay-scanner-actions">
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setCameraOpen(true);
+                }}
+                disabled={busy}
+              >
+                Pindai QR dengan kamera
+              </button>
+              <button
+                className="crypto-pay-secondary"
+                type="button"
+                onClick={openNativeQrScanner}
+                disabled={busy}
+              >
+                Buka pemindai aplikasi INDORAX
+              </button>
+            </div>
+          ) : (
+            <>
+              <video
+                ref={cameraVideoRef}
+                className="crypto-pay-camera-preview"
+                autoPlay
+                muted
+                playsInline
+                aria-label="Pratinjau kamera pemindai QR"
+              />
+              <button
+                className="crypto-pay-secondary"
+                type="button"
+                onClick={() => setCameraOpen(false)}
+              >
+                Tutup kamera
+              </button>
+            </>
+          )}
           <textarea
             id="crypto-qr"
             rows={4}
             value={qr}
             onChange={(event) => setQr(event.target.value)}
-            placeholder="Tempel payload QR XoPay"
+            placeholder="Atau tempel payload QR XoPay"
             disabled={busy}
           />
           <p className="crypto-pay-note">
-            Pemindaian kamera belum tersedia; masukkan QR dengan menempelkan payload-nya.
+            Arahkan kamera ke QR XoPay. Jika kamera tidak tersedia, tempel payload QR secara manual.
           </p>
           <label htmlFor="crypto-amount">Nominal (IDR)</label>
           <input

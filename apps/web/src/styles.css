@@ -1832,6 +1832,25 @@ input:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.crypto-pay-camera-preview {
+  width: 100%;
+  max-height: 360px;
+  aspect-ratio: 4 / 3;
+  border-radius: 12px;
+  background: #10202d;
+  object-fit: cover;
+}
+
+.crypto-pay-scanner-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.crypto-pay-scanner-actions button {
+  width: 100%;
+}
+
 .crypto-pay-card button,
 .crypto-pay-button {
   display: inline-flex;

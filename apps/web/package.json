@@ -14,6 +14,7 @@
     "@dynamic-labs/ethereum": "^5.22.0",
     "@dynamic-labs/sdk-react-core": "^5.22.0",
     "@indoraxx/shared": "0.1.0",
+    "@zxing/browser": "^0.2.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
