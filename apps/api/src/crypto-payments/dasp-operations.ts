@@ -36,6 +36,28 @@ export const daspLockAcknowledgements = [
   ...daspAuthorizationAcknowledgements,
   'payment.locked'
 ] as const;
+export const daspResolutionAcknowledgements = [
+  ...daspLockAcknowledgements,
+  'payment.fiat_held',
+  'payment.fact.accepted',
+  'payment.resolved'
+] as const;
+export const daspResolutionClaimableAcknowledgements = [
+  ...daspLockAcknowledgements,
+  'payment.fiat_held',
+  'payment.fact.accepted',
+  'payment.claimable',
+  'payment.resolved'
+] as const;
+export const daspRefundAcknowledgements = [
+  ...daspLockAcknowledgements,
+  'payment.resolved'
+] as const;
+export const daspRefundClaimableAcknowledgements = [
+  ...daspLockAcknowledgements,
+  'payment.claimable',
+  'payment.resolved'
+] as const;
 const credentialScopes = new Set([
   'credentials:manage',
   'payments:create',

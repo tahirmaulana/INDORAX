@@ -9,6 +9,9 @@ import {
   type Hex
 } from 'viem';
 import {
+  confirmCryptoPaymentRefund,
+  confirmCryptoPaymentRefundClaim,
+  confirmCryptoPaymentResolution,
   confirmCryptoPaymentLock,
   createCryptoPayment,
   failCryptoPayment,
@@ -74,18 +77,103 @@ const lockAbi = [
   }
 ] as const;
 
+const pspFactComponents = [
+  { name: 'paymentId', type: 'bytes32' },
+  { name: 'termsHash', type: 'bytes32' },
+  { name: 'executionTermsHash', type: 'bytes32' },
+  { name: 'evidenceDigest', type: 'bytes32' },
+  { name: 'evidenceSchemaVersion', type: 'bytes32' },
+  { name: 'closureReference', type: 'bytes32' },
+  { name: 'factClass', type: 'uint8' },
+  { name: 'fiatAmount', type: 'uint256' },
+  { name: 'nativeTransactionReference', type: 'bytes32' },
+  { name: 'observedAt', type: 'uint64' },
+  { name: 'closureAt', type: 'uint64' },
+  { name: 'validUntil', type: 'uint64' }
+] as const;
+
+const resolveAbi = [
+  {
+    type: 'function',
+    name: 'resolve',
+    stateMutability: 'nonpayable',
+    inputs: [
+      {
+        name: 'fact',
+        type: 'tuple',
+        components: pspFactComponents
+      },
+      { name: 'pspSignature', type: 'bytes' },
+      {
+        name: 'auth',
+        type: 'tuple',
+        components: [
+          { name: 'paymentId', type: 'bytes32' },
+          { name: 'termsHash', type: 'bytes32' },
+          { name: 'pspFactDigest', type: 'bytes32' },
+          { name: 'outcome', type: 'uint8' },
+          { name: 'validUntil', type: 'uint64' }
+        ]
+      },
+      { name: 'smartDOOITSignature', type: 'bytes' }
+    ],
+    outputs: []
+  }
+] as const;
+
+const resolveAfterLongStopAbi = [
+  {
+    type: 'function',
+    name: 'resolveAfterLongStop',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'fact', type: 'tuple', components: pspFactComponents },
+      { name: 'pspSignature', type: 'bytes' }
+    ],
+    outputs: []
+  }
+] as const;
+
+const emergencyExitAbi = [
+  {
+    type: 'function',
+    name: 'emergencyExit',
+    stateMutability: 'nonpayable',
+    inputs: [{ name: 'paymentId', type: 'bytes32' }],
+    outputs: []
+  }
+] as const;
+
+const claimAbi = [
+  {
+    type: 'function',
+    name: 'claim',
+    stateMutability: 'nonpayable',
+    inputs: [{ name: 'recipient', type: 'address' }],
+    outputs: []
+  }
+] as const;
+
 const statusLabels: Record<CryptoPaymentRecord['status'], string> = {
   CHECKOUT_PENDING: 'Menunggu PIN XoPay',
   AWAITING_LOCK: 'Menyiapkan otorisasi DASP',
   LOCK_PENDING: 'Menunggu lock USDC',
   CREDIT_PENDING: 'Menunggu kredit IDR XoPay',
+  REFUND_PENDING: 'Menunggu pengembalian USDC',
+  REFUND_CLAIMABLE: 'Menunggu klaim pengembalian USDC',
   PAYOUT_PENDING: 'Menunggu pembayaran merchant',
+  RESOLUTION_PENDING: 'Menunggu penyelesaian DOOIT',
   COMPLETED: 'Pembayaran berhasil',
+  REFUNDED: 'USDC telah dikembalikan',
   FAILED: 'Pembayaran gagal'
 };
 
 function isTerminal(payment: CryptoPaymentRecord): boolean {
-  return payment.status === 'COMPLETED' || payment.status === 'FAILED';
+  return (
+    payment.status === 'COMPLETED' ||
+    payment.status === 'REFUNDED' ||
+    payment.status === 'FAILED'
+  );
 }
 
 function formatIdr(amount: number): string {
@@ -148,6 +236,30 @@ function clearPendingLockHash(paymentId: string): void {
   }
 }
 
+function getPendingResolutionHash(paymentId: string): string {
+  try {
+    return window.sessionStorage.getItem(`crypto-pay-resolve:${paymentId}`) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function savePendingResolutionHash(paymentId: string, hash: string): void {
+  try {
+    window.sessionStorage.setItem(`crypto-pay-resolve:${paymentId}`, hash);
+  } catch {
+    return;
+  }
+}
+
+function clearPendingResolutionHash(paymentId: string): void {
+  try {
+    window.sessionStorage.removeItem(`crypto-pay-resolve:${paymentId}`);
+  } catch {
+    return;
+  }
+}
+
 function buildFundingTerms(terms: Record<string, string>) {
   const numericFields = new Set([
     'assetDecimals',
@@ -167,11 +279,84 @@ function buildFundingTerms(terms: Record<string, string>) {
   );
 }
 
+function buildResolutionFact(fact: NonNullable<CryptoPaymentRecord['resolution']>['fact']) {
+  return {
+    ...fact,
+    factClass: fact.factClass === 'SUCCESS' ? 0 : 1,
+    fiatAmount: BigInt(fact.fiatAmount),
+    observedAt: BigInt(fact.observedAt),
+    closureAt: BigInt(fact.closureAt),
+    validUntil: BigInt(fact.validUntil)
+  };
+}
+
+function buildResolutionAuthorization(
+  authorization: NonNullable<CryptoPaymentRecord['resolution']>['authorization']
+) {
+  return {
+    ...authorization,
+    outcome: authorization.outcome === 'RELEASE' ? 0 : 1,
+    validUntil: BigInt(authorization.validUntil)
+  };
+}
+
+function getPendingRefundHash(paymentId: string): string {
+  try {
+    return window.sessionStorage.getItem(`crypto-pay-refund:${paymentId}`) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function savePendingRefundHash(paymentId: string, hash: string): void {
+  try {
+    window.sessionStorage.setItem(`crypto-pay-refund:${paymentId}`, hash);
+  } catch {
+    return;
+  }
+}
+
+function clearPendingRefundHash(paymentId: string): void {
+  try {
+    window.sessionStorage.removeItem(`crypto-pay-refund:${paymentId}`);
+  } catch {
+    return;
+  }
+}
+
+function getPendingRefundClaimHash(paymentId: string): string {
+  try {
+    return window.sessionStorage.getItem(`crypto-pay-refund-claim:${paymentId}`) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function savePendingRefundClaimHash(paymentId: string, hash: string): void {
+  try {
+    window.sessionStorage.setItem(`crypto-pay-refund-claim:${paymentId}`, hash);
+  } catch {
+    return;
+  }
+}
+
+function clearPendingRefundClaimHash(paymentId: string): void {
+  try {
+    window.sessionStorage.removeItem(`crypto-pay-refund-claim:${paymentId}`);
+  } catch {
+    return;
+  }
+}
+
 export function CryptoPaymentPage() {
   const { user, primaryWallet } = useDynamicContext();
   const [cameraOpen, setCameraOpen] = useState(false);
   const [payment, setPayment] = useState<CryptoPaymentRecord | null>(null);
   const [pendingLockHash, setPendingLockHash] = useState('');
+  const [pendingResolutionHash, setPendingResolutionHash] = useState('');
+  const [pendingRefundHash, setPendingRefundHash] = useState('');
+  const [pendingRefundClaimHash, setPendingRefundClaimHash] = useState('');
+  const [nowSeconds, setNowSeconds] = useState(() => Math.floor(Date.now() / 1000));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const pollingRef = useRef(false);
@@ -320,6 +505,52 @@ export function CryptoPaymentPage() {
     }
     setPendingLockHash(getPendingLockHash(payment.id));
   }, [payment?.id, payment?.status]);
+
+  useEffect(() => {
+    if (payment?.status !== 'RESOLUTION_PENDING') {
+      setPendingResolutionHash('');
+      return;
+    }
+    setPendingResolutionHash(
+      getPendingResolutionHash(payment.id) || payment.resolutionTransactionHash || ''
+    );
+  }, [payment?.id, payment?.resolutionTransactionHash, payment?.status]);
+
+  useEffect(() => {
+    if (payment?.status !== 'REFUND_PENDING') {
+      setPendingRefundHash('');
+      return;
+    }
+    setPendingRefundHash(
+      getPendingRefundHash(payment.id) || payment.refundTransactionHash || ''
+    );
+  }, [payment?.id, payment?.refundTransactionHash, payment?.status]);
+
+  useEffect(() => {
+    if (payment?.status !== 'REFUND_CLAIMABLE') {
+      setPendingRefundClaimHash('');
+      return;
+    }
+    setPendingRefundClaimHash(
+      getPendingRefundClaimHash(payment.id) ||
+        payment.refundClaimTransactionHash ||
+        ''
+    );
+  }, [payment?.id, payment?.refundClaimTransactionHash, payment?.status]);
+
+  useEffect(() => {
+    if (
+      payment?.status !== 'RESOLUTION_PENDING' &&
+      payment?.status !== 'REFUND_PENDING'
+    ) {
+      return;
+    }
+    const timer = window.setInterval(
+      () => setNowSeconds(Math.floor(Date.now() / 1000)),
+      1000
+    );
+    return () => window.clearInterval(timer);
+  }, [payment?.status]);
 
   useEffect(() => {
     if (!payment || isTerminal(payment) || busy) {
@@ -511,6 +742,400 @@ export function CryptoPaymentPage() {
     }
   }
 
+  async function performDooitResolution(): Promise<void> {
+    const activePayment = payment;
+    const fundingAuthorization = activePayment?.fundingAuthorization;
+    const resolution = activePayment?.resolution;
+    if (!activePayment || !fundingAuthorization || !resolution || !primaryWallet) {
+      return;
+    }
+    if (
+      !activePayment.paymentId ||
+      resolution.authorization.paymentId.toLowerCase() !==
+        activePayment.paymentId.toLowerCase() ||
+      resolution.fact.paymentId.toLowerCase() !==
+        activePayment.paymentId.toLowerCase() ||
+      resolution.authorization.outcome !== 'RELEASE' ||
+      resolution.fact.factClass !== 'SUCCESS' ||
+      resolution.authorization.termsHash.toLowerCase() !==
+        resolution.fact.termsHash.toLowerCase()
+    ) {
+      setError('Otorisasi resolusi DOOIT tidak cocok dengan pembayaran ini.');
+      return;
+    }
+    const longStopAt = Number(fundingAuthorization.fundingTerms.longStopAt);
+    if (!Number.isSafeInteger(longStopAt) || longStopAt <= 0) {
+      setError('Batas long-stop DOOIT tidak tersedia pada otorisasi pembayaran.');
+      return;
+    }
+    const useLongStopResolution = Math.floor(Date.now() / 1000) >= longStopAt;
+    if (
+      !useLongStopResolution &&
+      Number(resolution.authorization.validUntil) <= Math.floor(Date.now() / 1000)
+    ) {
+      setError('Otorisasi resolusi sudah kedaluwarsa. DOOIT long-stop akan tersedia setelah batas waktunya.');
+      return;
+    }
+
+    const chainId = Number(fundingAuthorization.chainId);
+    if (
+      !Number.isSafeInteger(chainId) ||
+      chainId !== activePayment.network.chainId ||
+      !/^https:\/\//.test(activePayment.network.rpcUrl)
+    ) {
+      setError('Konfigurasi chain DOOIT tidak valid atau tidak cocok dengan otorisasi.');
+      return;
+    }
+    if (
+      primaryWallet.address.toLowerCase() !==
+      fundingAuthorization.fundingTerms.fundingWallet.toLowerCase()
+    ) {
+      setError('Wallet Dynamic harus sama dengan wallet pendanaan DOOIT.');
+      return;
+    }
+
+    const chain = defineChain({
+      id: chainId,
+      name: activePayment.network.name,
+      nativeCurrency: {
+        name: 'Ether',
+        symbol: 'ETH',
+        decimals: 18
+      },
+      rpcUrls: {
+        default: { http: [activePayment.network.rpcUrl] }
+      }
+    });
+    const publicClient = createPublicClient({
+      chain,
+      transport: http(activePayment.network.rpcUrl)
+    });
+    setBusy(true);
+    setError('');
+    try {
+      let transactionHash =
+        pendingResolutionHash ||
+        getPendingResolutionHash(activePayment.id) ||
+        activePayment.resolutionTransactionHash ||
+        '';
+      if (transactionHash) {
+        const retryHash = transactionHash as Hex;
+        const retryReceipt = await publicClient.waitForTransactionReceipt({
+          hash: retryHash
+        });
+        if (retryReceipt.status !== 'success') {
+          clearPendingResolutionHash(activePayment.id);
+          setPendingResolutionHash('');
+          throw new Error('DOOIT resolution transaction reverted; submit it again.');
+        }
+      } else {
+        const currentNetwork = await primaryWallet.getNetwork();
+        if (
+          String(currentNetwork) !== String(chainId) &&
+          !String(currentNetwork).endsWith(`:${chainId}`)
+        ) {
+          await primaryWallet.switchNetwork(chainId);
+        }
+        if (
+          !('getWalletClient' in primaryWallet) ||
+          typeof primaryWallet.getWalletClient !== 'function'
+        ) {
+          throw new Error('Wallet Dynamic tidak mendukung transaksi EVM.');
+        }
+        const walletClient = await primaryWallet.getWalletClient(String(chainId));
+        if (!('writeContract' in walletClient)) {
+          throw new Error('Wallet Dynamic tidak mendukung penulisan kontrak.');
+        }
+        if (useLongStopResolution) {
+          transactionHash = await walletClient.writeContract({
+            address: fundingAuthorization.contractAddress as Address,
+            abi: resolveAfterLongStopAbi,
+            functionName: 'resolveAfterLongStop',
+            args: [
+              buildResolutionFact(resolution.fact),
+              resolution.pspSignature as Hex
+            ],
+            account: primaryWallet.address as Address,
+            chain
+          });
+        } else {
+          transactionHash = await walletClient.writeContract({
+            address: fundingAuthorization.contractAddress as Address,
+            abi: resolveAbi,
+            functionName: 'resolve',
+            args: [
+              buildResolutionFact(resolution.fact),
+              resolution.pspSignature as Hex,
+              buildResolutionAuthorization(resolution.authorization),
+              resolution.authorization.signature as Hex
+            ],
+            account: primaryWallet.address as Address,
+            chain
+          });
+        }
+        setPendingResolutionHash(transactionHash);
+        savePendingResolutionHash(activePayment.id, transactionHash);
+        const receipt = await publicClient.waitForTransactionReceipt({
+          hash: transactionHash as Hex
+        });
+        if (receipt.status !== 'success') {
+          clearPendingResolutionHash(activePayment.id);
+          setPendingResolutionHash('');
+          throw new Error('DOOIT resolution transaction reverted; submit it again.');
+        }
+      }
+
+      const completed = await confirmCryptoPaymentResolution(
+        activePayment.id,
+        transactionHash
+      );
+      clearPendingResolutionHash(activePayment.id);
+      setPendingResolutionHash('');
+      setPayment(completed);
+    } catch (resolutionError) {
+      setError(getErrorMessage(resolutionError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function performDooitEmergencyExit(): Promise<void> {
+    const activePayment = payment;
+    const fundingAuthorization = activePayment?.fundingAuthorization;
+    if (
+      !activePayment ||
+      activePayment.status !== 'REFUND_PENDING' ||
+      !activePayment.paymentId ||
+      !fundingAuthorization ||
+      !primaryWallet
+    ) {
+      return;
+    }
+    const emergencyExitAt = Number(
+      fundingAuthorization.fundingTerms.emergencyExitAt
+    );
+    if (
+      !Number.isSafeInteger(emergencyExitAt) ||
+      emergencyExitAt <= 0 ||
+      Math.floor(Date.now() / 1000) < emergencyExitAt
+    ) {
+      setError('Waktu emergency exit DOOIT belum tercapai.');
+      return;
+    }
+
+    const chainId = Number(fundingAuthorization.chainId);
+    if (
+      !Number.isSafeInteger(chainId) ||
+      chainId !== activePayment.network.chainId ||
+      !/^https:\/\//.test(activePayment.network.rpcUrl)
+    ) {
+      setError('Konfigurasi chain DOOIT tidak valid atau tidak cocok dengan otorisasi.');
+      return;
+    }
+    if (
+      primaryWallet.address.toLowerCase() !==
+      fundingAuthorization.fundingTerms.fundingWallet.toLowerCase()
+    ) {
+      setError('Wallet Dynamic harus sama dengan wallet pendanaan DOOIT.');
+      return;
+    }
+
+    const chain = defineChain({
+      id: chainId,
+      name: activePayment.network.name,
+      nativeCurrency: {
+        name: 'Ether',
+        symbol: 'ETH',
+        decimals: 18
+      },
+      rpcUrls: {
+        default: { http: [activePayment.network.rpcUrl] }
+      }
+    });
+    const publicClient = createPublicClient({
+      chain,
+      transport: http(activePayment.network.rpcUrl)
+    });
+    setBusy(true);
+    setError('');
+    try {
+      let transactionHash =
+        pendingRefundHash ||
+        getPendingRefundHash(activePayment.id) ||
+        activePayment.refundTransactionHash ||
+        '';
+      if (transactionHash) {
+        const retryReceipt = await publicClient.waitForTransactionReceipt({
+          hash: transactionHash as Hex
+        });
+        if (retryReceipt.status !== 'success') {
+          clearPendingRefundHash(activePayment.id);
+          setPendingRefundHash('');
+          throw new Error('DOOIT emergency-exit transaction reverted; submit it again.');
+        }
+      } else {
+        const currentNetwork = await primaryWallet.getNetwork();
+        if (
+          String(currentNetwork) !== String(chainId) &&
+          !String(currentNetwork).endsWith(`:${chainId}`)
+        ) {
+          await primaryWallet.switchNetwork(chainId);
+        }
+        if (
+          !('getWalletClient' in primaryWallet) ||
+          typeof primaryWallet.getWalletClient !== 'function'
+        ) {
+          throw new Error('Wallet Dynamic tidak mendukung transaksi EVM.');
+        }
+        const walletClient = await primaryWallet.getWalletClient(String(chainId));
+        if (!('writeContract' in walletClient)) {
+          throw new Error('Wallet Dynamic tidak mendukung penulisan kontrak.');
+        }
+        transactionHash = await walletClient.writeContract({
+          address: fundingAuthorization.contractAddress as Address,
+          abi: emergencyExitAbi,
+          functionName: 'emergencyExit',
+          args: [activePayment.paymentId as Hex],
+          account: primaryWallet.address as Address,
+          chain
+        });
+        setPendingRefundHash(transactionHash);
+        savePendingRefundHash(activePayment.id, transactionHash);
+        const receipt = await publicClient.waitForTransactionReceipt({
+          hash: transactionHash as Hex
+        });
+        if (receipt.status !== 'success') {
+          clearPendingRefundHash(activePayment.id);
+          setPendingRefundHash('');
+          throw new Error('DOOIT emergency-exit transaction reverted; submit it again.');
+        }
+      }
+
+      const refunded = await confirmCryptoPaymentRefund(
+        activePayment.id,
+        transactionHash
+      );
+      clearPendingRefundHash(activePayment.id);
+      setPendingRefundHash('');
+      setPayment(refunded);
+    } catch (refundError) {
+      setError(getErrorMessage(refundError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function performDooitRefundClaim(): Promise<void> {
+    const activePayment = payment;
+    const fundingAuthorization = activePayment?.fundingAuthorization;
+    if (
+      !activePayment ||
+      activePayment.status !== 'REFUND_CLAIMABLE' ||
+      !fundingAuthorization ||
+      !primaryWallet
+    ) {
+      return;
+    }
+    const refundRecipient = fundingAuthorization.fundingTerms.refundRecipient;
+    if (primaryWallet.address.toLowerCase() !== refundRecipient.toLowerCase()) {
+      setError('Hubungkan wallet refund DOOIT untuk mengklaim USDC.');
+      return;
+    }
+
+    const chainId = Number(fundingAuthorization.chainId);
+    if (
+      !Number.isSafeInteger(chainId) ||
+      chainId !== activePayment.network.chainId ||
+      !/^https:\/\//.test(activePayment.network.rpcUrl)
+    ) {
+      setError('Konfigurasi chain DOOIT tidak valid atau tidak cocok dengan otorisasi.');
+      return;
+    }
+    const chain = defineChain({
+      id: chainId,
+      name: activePayment.network.name,
+      nativeCurrency: {
+        name: 'Ether',
+        symbol: 'ETH',
+        decimals: 18
+      },
+      rpcUrls: {
+        default: { http: [activePayment.network.rpcUrl] }
+      }
+    });
+    const publicClient = createPublicClient({
+      chain,
+      transport: http(activePayment.network.rpcUrl)
+    });
+    setBusy(true);
+    setError('');
+    try {
+      let transactionHash =
+        pendingRefundClaimHash ||
+        getPendingRefundClaimHash(activePayment.id) ||
+        activePayment.refundClaimTransactionHash ||
+        '';
+      if (transactionHash) {
+        const receipt = await publicClient.waitForTransactionReceipt({
+          hash: transactionHash as Hex
+        });
+        if (receipt.status !== 'success') {
+          clearPendingRefundClaimHash(activePayment.id);
+          setPendingRefundClaimHash('');
+          throw new Error('DOOIT claim transaction reverted; submit it again.');
+        }
+      } else {
+        const currentNetwork = await primaryWallet.getNetwork();
+        if (
+          String(currentNetwork) !== String(chainId) &&
+          !String(currentNetwork).endsWith(`:${chainId}`)
+        ) {
+          await primaryWallet.switchNetwork(chainId);
+        }
+        if (
+          !('getWalletClient' in primaryWallet) ||
+          typeof primaryWallet.getWalletClient !== 'function'
+        ) {
+          throw new Error('Wallet Dynamic tidak mendukung transaksi EVM.');
+        }
+        const walletClient = await primaryWallet.getWalletClient(String(chainId));
+        if (!('writeContract' in walletClient)) {
+          throw new Error('Wallet Dynamic tidak mendukung penulisan kontrak.');
+        }
+        transactionHash = await walletClient.writeContract({
+          address: fundingAuthorization.contractAddress as Address,
+          abi: claimAbi,
+          functionName: 'claim',
+          args: [refundRecipient as Address],
+          account: primaryWallet.address as Address,
+          chain
+        });
+        setPendingRefundClaimHash(transactionHash);
+        savePendingRefundClaimHash(activePayment.id, transactionHash);
+        const receipt = await publicClient.waitForTransactionReceipt({
+          hash: transactionHash as Hex
+        });
+        if (receipt.status !== 'success') {
+          clearPendingRefundClaimHash(activePayment.id);
+          setPendingRefundClaimHash('');
+          throw new Error('DOOIT claim transaction reverted; submit it again.');
+        }
+      }
+
+      const refunded = await confirmCryptoPaymentRefundClaim(
+        activePayment.id,
+        transactionHash
+      );
+      clearPendingRefundClaimHash(activePayment.id);
+      setPendingRefundClaimHash('');
+      setPayment(refunded);
+    } catch (claimError) {
+      setError(getErrorMessage(claimError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function cancelRejectedPayment(): Promise<void> {
     if (!payment) {
       return;
@@ -650,11 +1275,93 @@ export function CryptoPaymentPage() {
             <p className="crypto-pay-note">
               {payment.status === 'CREDIT_PENDING'
                 ? 'USDC lock telah dikonfirmasi. Menunggu transfer owner Indorax ke saldo XoPay berstatus COMPLETED; payout merchant belum dijalankan.'
-                : 'Transfer kredit XoPay selesai. Menunggu konfirmasi payout merchant dan fakta DOOIT.'}
+                : 'Transfer kredit XoPay selesai. Menunggu payout merchant dan penerimaan fakta DOOIT.'}
             </p>
+          )}
+          {payment.status === 'REFUND_PENDING' && (
+            <>
+              <p className="crypto-pay-note">
+                Kredit IDR XoPay gagal sebelum payout merchant. USDC tetap terkunci sampai waktu emergency exit DOOIT tercapai.
+              </p>
+              <button
+                type="button"
+                onClick={() => void performDooitEmergencyExit()}
+                disabled={
+                  busy ||
+                  !payment.fundingAuthorization ||
+                  Number(payment.fundingAuthorization.fundingTerms.emergencyExitAt) > nowSeconds
+                }
+              >
+                {busy
+                  ? 'Menunggu refund blockchain…'
+                  : pendingRefundHash
+                    ? 'Lanjutkan konfirmasi refund'
+                    : 'Kembalikan USDC melalui DOOIT'}
+              </button>
+            </>
+          )}
+          {payment.status === 'REFUND_CLAIMABLE' && (
+            <>
+              <p className="crypto-pay-note">
+                DOOIT mencatat pengembalian USDC sebagai saldo yang dapat diklaim karena transfer langsung gagal. Klaim saldo ke wallet refund untuk menuntaskan pengembalian.
+              </p>
+              <button
+                type="button"
+                onClick={() => void performDooitRefundClaim()}
+                disabled={
+                  busy ||
+                  !payment.fundingAuthorization ||
+                  primaryWallet?.address.toLowerCase() !==
+                    payment.fundingAuthorization?.fundingTerms.refundRecipient.toLowerCase()
+                }
+              >
+                {busy
+                  ? 'Menunggu klaim USDC…'
+                  : pendingRefundClaimHash
+                    ? 'Lanjutkan konfirmasi klaim'
+                    : 'Klaim pengembalian USDC'}
+              </button>
+            </>
+          )}
+          {payment.status === 'RESOLUTION_PENDING' && (
+            <>
+              <p className="crypto-pay-note">
+                {Number(payment.fundingAuthorization?.fundingTerms.longStopAt) <= nowSeconds
+                  ? 'Batas long-stop tercapai. Gunakan resolusi fallback DOOIT untuk melepas USDC yang terkunci.'
+                  : Number(payment.resolution?.authorization.validUntil) <= nowSeconds
+                    ? 'Otorisasi resolusi awal kedaluwarsa. Fallback DOOIT tersedia setelah batas long-stop.'
+                    : 'Payout merchant dan fakta sukses telah diterima. Selesaikan resolusi DOOIT untuk melepas USDC yang terkunci dan menutup pembayaran.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => void performDooitResolution()}
+                disabled={
+                  busy ||
+                  !payment.resolution ||
+                  !payment.fundingAuthorization ||
+                  (Number(payment.fundingAuthorization.fundingTerms.longStopAt) > nowSeconds &&
+                    Number(payment.resolution.authorization.validUntil) <= nowSeconds)
+                }
+              >
+                {busy
+                  ? 'Menunggu resolusi blockchain…'
+                  : pendingResolutionHash
+                    ? 'Lanjutkan konfirmasi resolusi'
+                    : Number(payment.fundingAuthorization?.fundingTerms.longStopAt) <= nowSeconds
+                      ? 'Selesaikan dengan long-stop DOOIT'
+                      : 'Selesaikan pembayaran DOOIT'}
+              </button>
+            </>
           )}
           {payment.status === 'COMPLETED' && (
             <p className="crypto-pay-success">Pembayaran berhasil dikonfirmasi oleh XoPay dan DOOIT.</p>
+          )}
+          {payment.status === 'REFUNDED' && (
+            <p className="crypto-pay-success">
+              {payment.refundClaimTransactionHash
+                ? 'USDC telah diklaim dari DOOIT setelah kredit IDR gagal.'
+                : 'USDC telah dikembalikan oleh emergency exit DOOIT setelah kredit IDR gagal.'}
+            </p>
           )}
           {payment.status === 'FAILED' && (
             <p className="crypto-pay-error">Pembayaran gagal: {payment.failureReason ?? 'Unknown error'}</p>

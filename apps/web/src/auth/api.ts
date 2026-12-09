@@ -1,4 +1,5 @@
 import { getAuthToken } from '@dynamic-labs/sdk-react-core';
+import type { CryptoPaymentResolution } from '@indoraxx/shared';
 import { createTtlLoader, dedupeInFlight } from './requestCache';
 
 const apiUrl =
@@ -119,8 +120,12 @@ export interface CryptoPaymentRecord {
     | 'AWAITING_LOCK'
     | 'LOCK_PENDING'
     | 'CREDIT_PENDING'
+    | 'REFUND_PENDING'
+    | 'REFUND_CLAIMABLE'
     | 'PAYOUT_PENDING'
+    | 'RESOLUTION_PENDING'
     | 'COMPLETED'
+    | 'REFUNDED'
     | 'FAILED';
   checkoutUrl: string | null;
   paymentId: string | null;
@@ -131,6 +136,10 @@ export interface CryptoPaymentRecord {
   updatedAt: string;
   completedAt: string | null;
   hostedCheckoutStatus: string | null;
+  resolution: CryptoPaymentResolution | null;
+  resolutionTransactionHash: string | null;
+  refundTransactionHash: string | null;
+  refundClaimTransactionHash: string | null;
   network: {
     chainId: number;
     name: string;
@@ -431,6 +440,45 @@ export async function confirmCryptoPaymentLock(
   const body = await authenticatedRequest<{
     payment: CryptoPaymentRecord;
   }>(`/api/crypto-payments/${encodeURIComponent(paymentId)}/lock`, {
+    method: 'POST',
+    body: JSON.stringify({ transactionHash })
+  });
+  return body.payment;
+}
+
+export async function confirmCryptoPaymentResolution(
+  paymentId: string,
+  transactionHash: string
+): Promise<CryptoPaymentRecord> {
+  const body = await authenticatedRequest<{
+    payment: CryptoPaymentRecord;
+  }>(`/api/crypto-payments/${encodeURIComponent(paymentId)}/resolve`, {
+    method: 'POST',
+    body: JSON.stringify({ transactionHash })
+  });
+  return body.payment;
+}
+
+export async function confirmCryptoPaymentRefund(
+  paymentId: string,
+  transactionHash: string
+): Promise<CryptoPaymentRecord> {
+  const body = await authenticatedRequest<{
+    payment: CryptoPaymentRecord;
+  }>(`/api/crypto-payments/${encodeURIComponent(paymentId)}/refund`, {
+    method: 'POST',
+    body: JSON.stringify({ transactionHash })
+  });
+  return body.payment;
+}
+
+export async function confirmCryptoPaymentRefundClaim(
+  paymentId: string,
+  transactionHash: string
+): Promise<CryptoPaymentRecord> {
+  const body = await authenticatedRequest<{
+    payment: CryptoPaymentRecord;
+  }>(`/api/crypto-payments/${encodeURIComponent(paymentId)}/refund-claim`, {
     method: 'POST',
     body: JSON.stringify({ transactionHash })
   });

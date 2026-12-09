@@ -53,6 +53,9 @@ import {
 } from './withdrawals/validation.js';
 import {
   confirmCryptoLock,
+  confirmCryptoRefund,
+  confirmCryptoRefundClaim,
+  confirmCryptoResolution,
   createCryptoPayment,
   failCryptoPayment,
   getCryptoPayment,
@@ -1039,6 +1042,129 @@ app.post('/api/crypto-payments/:paymentId/lock', async (context) => {
     }
     console.error('[indoraxx-api] Crypto Pay lock confirmation failed', error);
     return context.json({ error: 'Crypto Pay lock could not be confirmed' }, 503);
+  }
+});
+
+app.post('/api/crypto-payments/:paymentId/resolve', async (context) => {
+  let identity;
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json({ error: 'Authentication required' }, 401);
+  }
+  try {
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!isRequestBody(body) || typeof body.transactionHash !== 'string') {
+      return context.json(
+        { error: 'A DOOIT resolution transaction hash is required' },
+        400
+      );
+    }
+    const payment = await confirmCryptoResolution(
+      identity.dynamicUserId,
+      context.req.param('paymentId'),
+      body.transactionHash
+    );
+    return context.json({ payment });
+  } catch (error) {
+    if (error instanceof CryptoPaymentError) {
+      return context.json({ error: error.message }, error.statusCode);
+    }
+    if (error instanceof DooitOperationError) {
+      return context.json(
+        { error: error.message, code: error.code },
+        error.statusCode
+      );
+    }
+    console.error('[indoraxx-api] Crypto Pay resolution failed', error);
+    return context.json(
+      { error: 'Crypto Pay resolution could not be confirmed' },
+      503
+    );
+  }
+});
+
+app.post('/api/crypto-payments/:paymentId/refund', async (context) => {
+  let identity;
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json({ error: 'Authentication required' }, 401);
+  }
+  try {
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!isRequestBody(body) || typeof body.transactionHash !== 'string') {
+      return context.json(
+        { error: 'A DOOIT emergency-exit transaction hash is required' },
+        400
+      );
+    }
+    const payment = await confirmCryptoRefund(
+      identity.dynamicUserId,
+      context.req.param('paymentId'),
+      body.transactionHash
+    );
+    return context.json({ payment });
+  } catch (error) {
+    if (error instanceof CryptoPaymentError) {
+      return context.json({ error: error.message }, error.statusCode);
+    }
+    if (error instanceof DooitOperationError) {
+      return context.json(
+        { error: error.message, code: error.code },
+        error.statusCode
+      );
+    }
+    console.error('[indoraxx-api] Crypto Pay refund failed', error);
+    return context.json(
+      { error: 'Crypto Pay refund could not be confirmed' },
+      503
+    );
+  }
+});
+
+app.post('/api/crypto-payments/:paymentId/refund-claim', async (context) => {
+  let identity;
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json({ error: 'Authentication required' }, 401);
+  }
+  try {
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!isRequestBody(body) || typeof body.transactionHash !== 'string') {
+      return context.json(
+        { error: 'A DOOIT refund-claim transaction hash is required' },
+        400
+      );
+    }
+    const payment = await confirmCryptoRefundClaim(
+      identity.dynamicUserId,
+      context.req.param('paymentId'),
+      body.transactionHash
+    );
+    return context.json({ payment });
+  } catch (error) {
+    if (error instanceof CryptoPaymentError) {
+      return context.json({ error: error.message }, error.statusCode);
+    }
+    if (error instanceof DooitOperationError) {
+      return context.json(
+        { error: error.message, code: error.code },
+        error.statusCode
+      );
+    }
+    console.error('[indoraxx-api] Crypto Pay refund claim failed', error);
+    return context.json(
+      { error: 'Crypto Pay refund claim could not be confirmed' },
+      503
+    );
   }
 });
 

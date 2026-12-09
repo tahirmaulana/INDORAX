@@ -3,17 +3,25 @@ export type CryptoPaymentStatus =
   | 'AWAITING_LOCK'
   | 'LOCK_PENDING'
   | 'CREDIT_PENDING'
+  | 'REFUND_PENDING'
+  | 'REFUND_CLAIMABLE'
   | 'PAYOUT_PENDING'
+  | 'RESOLUTION_PENDING'
   | 'COMPLETED'
+  | 'REFUNDED'
   | 'FAILED';
 
 const transitions: Record<CryptoPaymentStatus, readonly CryptoPaymentStatus[]> = {
   CHECKOUT_PENDING: ['AWAITING_LOCK', 'LOCK_PENDING', 'FAILED'],
   AWAITING_LOCK: ['LOCK_PENDING', 'FAILED'],
   LOCK_PENDING: ['CREDIT_PENDING', 'FAILED'],
-  CREDIT_PENDING: ['PAYOUT_PENDING', 'FAILED'],
-  PAYOUT_PENDING: ['COMPLETED', 'FAILED'],
+  CREDIT_PENDING: ['PAYOUT_PENDING', 'REFUND_PENDING'],
+  REFUND_PENDING: ['REFUND_CLAIMABLE', 'REFUNDED'],
+  REFUND_CLAIMABLE: ['REFUNDED'],
+  PAYOUT_PENDING: ['RESOLUTION_PENDING'],
+  RESOLUTION_PENDING: ['COMPLETED'],
   COMPLETED: [],
+  REFUNDED: [],
   FAILED: []
 };
 
@@ -49,5 +57,5 @@ export function canPayoutCryptoPayment(
 export function isCryptoPaymentTerminal(
   status: CryptoPaymentStatus
 ): boolean {
-  return status === 'COMPLETED' || status === 'FAILED';
+  return status === 'COMPLETED' || status === 'REFUNDED' || status === 'FAILED';
 }

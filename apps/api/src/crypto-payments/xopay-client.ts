@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import type { CryptoPaymentResolution } from '@indoraxx/shared';
 
 export interface XopayCryptoPayConfig {
   url: string;
@@ -12,6 +13,8 @@ export interface XopayCryptoQrResolution {
     displayName: string;
   };
 }
+
+export type XopayCryptoResolution = CryptoPaymentResolution;
 
 export interface XopayCryptoCheckoutRequest {
   indoraxPaymentId: string;
@@ -36,6 +39,7 @@ export interface XopayCryptoCheckout {
     | 'REGISTERING'
     | 'AUTHORIZED'
     | 'PAYOUT_PENDING'
+    | 'RESOLUTION_PENDING'
     | 'COMPLETED'
     | 'FAILED';
   paymentId: string | null;
@@ -59,6 +63,7 @@ export interface XopayCryptoCheckout {
     assetQuoteCommitment: string;
     fundingWallet: string;
   };
+  resolution?: XopayCryptoResolution;
 }
 
 export class XopayCryptoPayError extends Error {
@@ -106,6 +111,44 @@ function getCryptoPayConfig(): XopayCryptoPayConfig | null {
   } catch {
     return null;
   }
+}
+
+function isCryptoResolution(value: unknown): value is XopayCryptoResolution {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const resolution = value as Partial<XopayCryptoResolution>;
+  const fact = resolution.fact;
+  const authorization = resolution.authorization;
+  const isBytes32 = (candidate: unknown): candidate is string =>
+    typeof candidate === 'string' && /^0x[0-9a-fA-F]{64}$/.test(candidate);
+  const isSignature = (candidate: unknown): candidate is string =>
+    typeof candidate === 'string' && /^0x[0-9a-fA-F]{130}$/.test(candidate);
+  const isPositiveInteger = (candidate: unknown): candidate is string =>
+    typeof candidate === 'string' && /^[1-9]\d*$/.test(candidate);
+  return Boolean(
+    fact &&
+    isBytes32(fact.paymentId) &&
+    isBytes32(fact.termsHash) &&
+    isBytes32(fact.executionTermsHash) &&
+    isBytes32(fact.evidenceDigest) &&
+    isBytes32(fact.evidenceSchemaVersion) &&
+    isBytes32(fact.closureReference) &&
+    fact.factClass === 'SUCCESS' &&
+    isPositiveInteger(fact.fiatAmount) &&
+    isBytes32(fact.nativeTransactionReference) &&
+    isPositiveInteger(fact.observedAt) &&
+    isPositiveInteger(fact.closureAt) &&
+    isPositiveInteger(fact.validUntil) &&
+    isSignature(resolution.pspSignature) &&
+    authorization &&
+    authorization.paymentId === fact.paymentId &&
+    authorization.termsHash === fact.termsHash &&
+    isBytes32(authorization.pspFactDigest) &&
+    authorization.outcome === 'RELEASE' &&
+    isPositiveInteger(authorization.validUntil) &&
+    isSignature(authorization.signature)
+  );
 }
 
 async function requestXopay<T>(
@@ -234,7 +277,11 @@ export async function getXopayCryptoCheckout(
   if (
     !response.checkout ||
     response.checkout.id !== checkoutId ||
-    !/^[1-9]\d*$/.test(response.checkout.instructionExpiresAt)
+    !/^[1-9]\d*$/.test(response.checkout.instructionExpiresAt) ||
+    (response.checkout.resolution !== undefined &&
+      !isCryptoResolution(response.checkout.resolution)) ||
+    (response.checkout.status === 'RESOLUTION_PENDING' &&
+      !isCryptoResolution(response.checkout.resolution))
   ) {
     throw new XopayCryptoPayError('XOPAY_RESPONSE_MISMATCH', true);
   }
