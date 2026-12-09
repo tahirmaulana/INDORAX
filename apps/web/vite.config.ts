@@ -16,6 +16,11 @@ export default defineConfig({
               priority: 30
             },
             {
+              name: 'zxing-vendor',
+              test: /node_modules[\\/]@zxing[\\/]/,
+              priority: 28
+            },
+            {
               name: 'viem-vendor',
               test: /node_modules[\\/](viem|ox|abitype|@noble|@scure)[\\/]/,
               priority: 25
