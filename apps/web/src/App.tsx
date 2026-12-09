@@ -25,6 +25,11 @@ const DepositWithdrawalPage = lazy(() =>
     default: module.DepositWithdrawalPage
   }))
 );
+const CryptoPaymentPage = lazy(() =>
+  import('./pages/CryptoPaymentPage').then((module) => ({
+    default: module.CryptoPaymentPage
+  }))
+);
 const HistoryPage = lazy(() =>
   import('./pages/HistoryPage').then((module) => ({
     default: module.HistoryPage
@@ -259,6 +264,13 @@ export function App() {
                   Beli / Jual USDC Instan
                 </Link>
                 <Link
+                  to="/crypto-pay"
+                  className="header-dropdown-item"
+                  onClick={() => setMenuOpen(false)}
+                >
+                  Crypto Pay (QR)
+                </Link>
+                <Link
                   to="/deposit-withdrawal"
                   className="header-dropdown-item"
                   onClick={() => setMenuOpen(false)}
@@ -382,6 +394,22 @@ export function App() {
 
           <NavLink
             className={navClass}
+            to="/crypto-pay"
+            onClick={closeSidebar}
+          >
+            <span className="nav-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1" />
+                <rect x="14" y="3" width="7" height="7" rx="1" />
+                <rect x="3" y="14" width="7" height="7" rx="1" />
+                <path d="M14 14h3v3h-3zM20 14v2M17 20h4M20 18v3" />
+              </svg>
+            </span>
+            <span className="nav-label">Crypto Pay (QR)</span>
+          </NavLink>
+
+          <NavLink
+            className={navClass}
             to="/deposit-withdrawal"
             onClick={closeSidebar}
           >
@@ -438,6 +466,7 @@ export function App() {
           <Routes>
             <Route path="/wallet" element={<WalletPage />} />
             <Route path="/funds" element={<FundsPage />} />
+            <Route path="/crypto-pay" element={<CryptoPaymentPage />} />
             <Route
               path="/deposit-withdrawal"
               element={<DepositWithdrawalPage />}

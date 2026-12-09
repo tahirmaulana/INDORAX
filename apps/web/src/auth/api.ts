@@ -104,6 +104,44 @@ export interface DepositRecord {
   failureReason: string | null;
 }
 
+export interface CryptoPaymentRecord {
+  id: string;
+  amount: number;
+  currency: 'IDR';
+  assetAmountAtomic: string;
+  status:
+    | 'CHECKOUT_PENDING'
+    | 'AWAITING_LOCK'
+    | 'LOCK_PENDING'
+    | 'CREDIT_PENDING'
+    | 'PAYOUT_PENDING'
+    | 'COMPLETED'
+    | 'FAILED';
+  checkoutUrl: string | null;
+  paymentId: string | null;
+  lockTransactionHash: string | null;
+  withdrawalId: string | null;
+  failureReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+  hostedCheckoutStatus: string | null;
+  network: {
+    chainId: number;
+    name: string;
+    rpcUrl: string;
+  };
+  fundingAuthorization: {
+    paymentId: string;
+    networkId: string;
+    chainId: string;
+    contractAddress: string;
+    fundingTerms: Record<string, string>;
+    fundingSignature: string;
+    expiresAt: string;
+  } | null;
+}
+
 async function authenticatedRequest<T>(
   path: string,
   init?: RequestInit
@@ -347,4 +385,64 @@ export async function fetchDepositHistory(): Promise<DepositRecord[]> {
   }>('/api/deposits');
 
   return body.deposits;
+}
+
+export async function createCryptoPayment(
+  input: {
+    qr: string;
+    amount: number;
+  },
+  idempotencyKey: string
+): Promise<CryptoPaymentRecord> {
+  const body = await authenticatedRequest<{
+    payment: CryptoPaymentRecord;
+  }>('/api/crypto-payments', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify(input)
+  });
+  return body.payment;
+}
+
+export async function fetchCryptoPayment(
+  paymentId: string
+): Promise<CryptoPaymentRecord> {
+  const body = await authenticatedRequest<{
+    payment: CryptoPaymentRecord;
+  }>(`/api/crypto-payments/${encodeURIComponent(paymentId)}`);
+  return body.payment;
+}
+
+export async function fetchCryptoPaymentHistory(): Promise<CryptoPaymentRecord[]> {
+  const body = await authenticatedRequest<{
+    payments: CryptoPaymentRecord[];
+  }>('/api/crypto-payments');
+  return body.payments;
+}
+
+export async function confirmCryptoPaymentLock(
+  paymentId: string,
+  transactionHash: string
+): Promise<CryptoPaymentRecord> {
+  const body = await authenticatedRequest<{
+    payment: CryptoPaymentRecord;
+  }>(`/api/crypto-payments/${encodeURIComponent(paymentId)}/lock`, {
+    method: 'POST',
+    body: JSON.stringify({ transactionHash })
+  });
+  return body.payment;
+}
+
+export async function failCryptoPayment(
+  paymentId: string,
+  reason: 'WALLET_REJECTED' | 'USDC_LOCK_REVERTED',
+  transactionHash?: string
+): Promise<CryptoPaymentRecord> {
+  const body = await authenticatedRequest<{
+    payment: CryptoPaymentRecord;
+  }>(`/api/crypto-payments/${encodeURIComponent(paymentId)}/fail`, {
+    method: 'POST',
+    body: JSON.stringify({ reason, transactionHash })
+  });
+  return body.payment;
 }
