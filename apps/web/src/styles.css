@@ -1409,6 +1409,51 @@ input:focus-visible {
   background: var(--surface);
 }
 
+.transfer-balance-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.transfer-balance-summary > div {
+  min-width: 190px;
+  padding: 14px 18px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  display: grid;
+  gap: 5px;
+  background: var(--surface);
+}
+
+.transfer-balance-summary span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.transfer-balance-summary strong {
+  color: var(--text);
+  font-size: 15px;
+}
+
+.deposit-withdrawal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 18px;
+}
+
+.deposit-withdrawal-grid .withdrawal-panel {
+  width: 100%;
+  margin-top: 0;
+}
+
+@media (max-width: 900px) {
+  .deposit-withdrawal-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .withdrawal-panel h2 {
   margin: 0;
   color: var(--text);

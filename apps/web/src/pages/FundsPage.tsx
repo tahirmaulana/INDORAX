@@ -782,7 +782,7 @@ export function FundsPage() {
           </div>
           <div className="hero-card-divider" />
           <div className="hero-card-actions">
-            <Link to="/wallet" className="hero-card-btn">
+            <Link to="/deposit-withdrawal" className="hero-card-btn">
               Setor / Tarik Rupiah
             </Link>
           </div>

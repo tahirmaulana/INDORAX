@@ -20,6 +20,11 @@ const FundsPage = lazy(() =>
     default: module.FundsPage
   }))
 );
+const DepositWithdrawalPage = lazy(() =>
+  import('./pages/DepositWithdrawalPage').then((module) => ({
+    default: module.DepositWithdrawalPage
+  }))
+);
 const HistoryPage = lazy(() =>
   import('./pages/HistoryPage').then((module) => ({
     default: module.HistoryPage
@@ -254,6 +259,13 @@ export function App() {
                   Beli / Jual USDC Instan
                 </Link>
                 <Link
+                  to="/deposit-withdrawal"
+                  className="header-dropdown-item"
+                  onClick={() => setMenuOpen(false)}
+                >
+                  Deposit / Withdrawal
+                </Link>
+                <Link
                   to="/history"
                   className="header-dropdown-item"
                   onClick={() => setMenuOpen(false)}
@@ -368,6 +380,19 @@ export function App() {
             <span className="nav-label">Beli / Jual USDC Instan</span>
           </NavLink>
 
+          <NavLink
+            className={navClass}
+            to="/deposit-withdrawal"
+            onClick={closeSidebar}
+          >
+            <span className="nav-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 3v18M7 8l5-5 5 5M7 16l5 5 5-5" />
+              </svg>
+            </span>
+            <span className="nav-label">Deposit / Withdrawal</span>
+          </NavLink>
+
           <NavLink className={navClass} to="/history" onClick={closeSidebar}>
             <span className="nav-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -413,6 +438,10 @@ export function App() {
           <Routes>
             <Route path="/wallet" element={<WalletPage />} />
             <Route path="/funds" element={<FundsPage />} />
+            <Route
+              path="/deposit-withdrawal"
+              element={<DepositWithdrawalPage />}
+            />
             <Route path="/history" element={<HistoryPage />} />
             <Route path="/account" element={<AccountPage />} />
             <Route path="*" element={<Navigate replace to="/funds" />} />
