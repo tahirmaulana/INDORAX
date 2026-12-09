@@ -6,6 +6,7 @@ import {
   type Hex
 } from 'viem';
 import type { PoolClient } from 'pg';
+import { INDORAXX_CONFIG } from '@indoraxx/shared';
 import { database, inTransaction } from '../database/client.js';
 import { getDooitPublicClient } from '../blockchain/dooitClient.js';
 import { getMarketRates } from '../rates/tokocrypto.js';
@@ -170,9 +171,7 @@ export async function createCryptoPayment(
   if (!input.qr.trim() || input.qr.length > 4096) {
     throw new CryptoPaymentError(400, 'A valid XoPay QR is required');
   }
-  if (!process.env.DOOIT_ASSET_REFERENCE?.trim()) {
-    throw new CryptoPaymentError(503, 'DOOIT asset reference is not configured');
-  }
+  const assetReference = INDORAXX_CONFIG.token.symbol;
 
   let amount: number;
   try {
@@ -284,7 +283,7 @@ export async function createCryptoPayment(
       amount: Number(BigInt(row.fiat_amount)),
       email: row.customer_email,
       fundingWallet: row.funding_wallet,
-      assetReference: process.env.DOOIT_ASSET_REFERENCE?.trim() ?? '',
+      assetReference,
       assetAmount: row.asset_amount,
       rate: {
         numerator: row.rate_numerator,
