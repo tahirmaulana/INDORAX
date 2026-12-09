@@ -42,6 +42,22 @@ const LEGACY_PRESENCE_CHECKS: LegacyCheck[] = [
           AND column_name = 'tax_amount_idr'
       ) AS present
     `
+  },
+  {
+    filename: '004_idr_withdrawals.sql',
+    sql: "SELECT to_regclass('public.idr_withdrawals') IS NOT NULL AS present"
+  },
+  {
+    filename: '005_withdrawal_owner_debit_stage.sql',
+    sql: `
+      SELECT EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'idr_withdrawals'
+          AND column_name = 'owner_debited_at'
+      ) AS present
+    `
   }
 ];
 

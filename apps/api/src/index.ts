@@ -26,6 +26,20 @@ import {
   startMarketRates,
   stopMarketRates
 } from './rates/tokocrypto.js';
+import {
+  createWithdrawal,
+  getWithdrawal,
+  listWithdrawals,
+  processWithdrawalById,
+  startWithdrawalProcessor,
+  stopWithdrawalProcessor,
+  WithdrawalError
+} from './withdrawals/service.js';
+import {
+  normalizeWithdrawalEmail,
+  parseWithdrawalAmount,
+  parseWithdrawalIdempotencyKey
+} from './withdrawals/validation.js';
 
 const app = new Hono();
 
@@ -454,6 +468,170 @@ app.get('/api/conversions/:conversionId', async (context) => {
   }
 });
 
+app.post('/api/withdrawals', async (context) => {
+  let identity;
+
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json(
+      { error: 'Authentication required' },
+      401
+    );
+  }
+
+  try {
+    const body: unknown = await context.req
+      .json()
+      .catch(() => null);
+
+    if (!isRequestBody(body)) {
+      return context.json({ error: 'Invalid JSON body' }, 400);
+    }
+
+    const amount = parseWithdrawalAmount(body.amount);
+    const email = normalizeWithdrawalEmail(identity.email);
+    const idempotencyKey = parseWithdrawalIdempotencyKey(
+      context.req.header('Idempotency-Key')
+    );
+
+    if (!amount) {
+      return context.json(
+        { error: 'amount must be a positive safe integer in IDR' },
+        400
+      );
+    }
+
+    if (!email) {
+      return context.json(
+        { error: 'A valid account email is required for withdrawal' },
+        409
+      );
+    }
+
+    if (!idempotencyKey) {
+      return context.json(
+        { error: 'A valid Idempotency-Key header is required' },
+        400
+      );
+    }
+
+    const created = await createWithdrawal(
+      identity.dynamicUserId,
+      email,
+      amount,
+      idempotencyKey
+    );
+
+    await processWithdrawalById(created.id);
+
+    const withdrawal = await getWithdrawal(
+      identity.dynamicUserId,
+      created.id
+    );
+
+    if (!withdrawal) {
+      throw new Error('Created withdrawal could not be read');
+    }
+
+    return context.json(
+      { withdrawal },
+      withdrawal.status === 'PENDING' ||
+        withdrawal.status === 'PROCESSING'
+        ? 202
+        : 200
+    );
+  } catch (error) {
+    if (error instanceof WithdrawalError) {
+      return context.json(
+        { error: error.message },
+        error.statusCode
+      );
+    }
+
+    console.error('[indoraxx-api] withdrawal request failed', error);
+    return context.json(
+      { error: 'Withdrawal could not be processed' },
+      500
+    );
+  }
+});
+
+app.get('/api/withdrawals', async (context) => {
+  let identity;
+
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json(
+      { error: 'Authentication required' },
+      401
+    );
+  }
+
+  try {
+    const withdrawals = await listWithdrawals(
+      identity.dynamicUserId
+    );
+
+    return context.json({ withdrawals });
+  } catch (error) {
+    console.error('[indoraxx-api] withdrawal history failed', error);
+    return context.json(
+      { error: 'Withdrawal history could not be read' },
+      500
+    );
+  }
+});
+
+app.get('/api/withdrawals/:withdrawalId', async (context) => {
+  let identity;
+
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json(
+      { error: 'Authentication required' },
+      401
+    );
+  }
+
+  const withdrawalId = context.req.param('withdrawalId');
+
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      withdrawalId
+    )
+  ) {
+    return context.json({ error: 'Invalid withdrawal ID' }, 400);
+  }
+
+  try {
+    const withdrawal = await getWithdrawal(
+      identity.dynamicUserId,
+      withdrawalId
+    );
+
+    if (!withdrawal) {
+      return context.json({ error: 'Withdrawal not found' }, 404);
+    }
+
+    return context.json({ withdrawal });
+  } catch (error) {
+    console.error('[indoraxx-api] withdrawal status failed', error);
+    return context.json(
+      { error: 'Withdrawal status could not be read' },
+      500
+    );
+  }
+});
+
 app.get('/api/wallet/onchain', async (context) => {
   try {
     const identity = await verifyDynamicAccessToken(
@@ -525,6 +703,7 @@ app.onError((error, context) => {
 const port = Number(process.env.PORT ?? 4000);
 
 await startMarketRates();
+startWithdrawalProcessor();
 
 serve({
   fetch: app.fetch,
@@ -544,6 +723,7 @@ async function shutdown(
   );
 
   stopMarketRates();
+  stopWithdrawalProcessor();
   await database.end();
   process.exit(0);
 }

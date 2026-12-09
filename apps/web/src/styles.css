@@ -1398,6 +1398,71 @@ input:focus-visible {
   font-size: 12.5px;
 }
 
+.withdrawal-panel {
+  margin-top: 18px;
+  width: min(590px, 100%);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 20px 22px;
+  display: grid;
+  gap: 12px;
+  background: var(--surface);
+}
+
+.withdrawal-panel h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+}
+
+.withdrawal-panel p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.withdrawal-email strong {
+  color: var(--text);
+}
+
+.withdrawal-form {
+  display: grid;
+  gap: 9px;
+}
+
+.withdrawal-form label {
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.withdrawal-form input {
+  min-height: 38px;
+  border: 1px solid #d7dde5;
+  border-radius: 3px;
+  padding: 0 11px;
+  color: var(--text);
+  background: var(--surface);
+}
+
+.withdrawal-form .indodax-btn-primary {
+  justify-self: start;
+  margin-top: 4px;
+}
+
+.withdrawal-status {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.withdrawal-status strong {
+  color: var(--text);
+  text-transform: capitalize;
+}
+
 .account-panel {
   width: min(590px, 100%);
   border: 1px solid var(--border);

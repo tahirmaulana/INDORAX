@@ -9,6 +9,8 @@ import {
 test('selectMigrationFilenames filters non-migrations and sorts ascending', () => {
   const entries = [
     '003_conversion_tax.sql',
+    '004_idr_withdrawals.sql',
+    '005_withdrawal_owner_debit_stage.sql',
     'README.md',
     'schema.sql',
     '001_conversions.sql',
@@ -19,7 +21,9 @@ test('selectMigrationFilenames filters non-migrations and sorts ascending', () =
   assert.deepEqual(selectMigrationFilenames(entries), [
     '001_conversions.sql',
     '002_pending_sell_amounts.sql',
-    '003_conversion_tax.sql'
+    '003_conversion_tax.sql',
+    '004_idr_withdrawals.sql',
+    '005_withdrawal_owner_debit_stage.sql'
   ]);
 });
 
@@ -51,7 +55,9 @@ test('planMigrations skips recorded, baselines legacy present, and applies pendi
   const filenames = [
     '001_conversions.sql',
     '002_pending_sell_amounts.sql',
-    '003_conversion_tax.sql'
+    '003_conversion_tax.sql',
+    '004_idr_withdrawals.sql',
+    '005_withdrawal_owner_debit_stage.sql'
   ];
   const recorded = new Set(['001_conversions.sql']);
   const alreadyPresent = new Set(['002_pending_sell_amounts.sql']);
@@ -59,6 +65,8 @@ test('planMigrations skips recorded, baselines legacy present, and applies pendi
   assert.deepEqual(planMigrations(filenames, recorded, alreadyPresent), [
     { filename: '001_conversions.sql', action: 'skip' },
     { filename: '002_pending_sell_amounts.sql', action: 'baseline' },
-    { filename: '003_conversion_tax.sql', action: 'apply' }
+    { filename: '003_conversion_tax.sql', action: 'apply' },
+    { filename: '004_idr_withdrawals.sql', action: 'apply' },
+    { filename: '005_withdrawal_owner_debit_stage.sql', action: 'apply' }
   ]);
 });

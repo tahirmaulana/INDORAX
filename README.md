@@ -2,10 +2,6 @@
 
 INDORAX adalah dummy bursa testnet untuk mock-ledger IDR dan USDC di jaringan Optimism Sepolia. Proyek ini menggunakan Dynamic untuk autentikasi embedded-wallet dengan Google OAuth.
 
-## Preview
-
-https://indorax-tahir.fly.dev/funds
-
 ## Status
 
 - Saldo IDR adalah saldo mock database yang disimpan di PostgreSQL.
@@ -36,21 +32,21 @@ serta push ke `main`. Untuk deployment otomatis dari GitHub, hubungkan service
 mengarahkan build ke Dockerfile API. Aktifkan **Wait for CI** di pengaturan
 service Railway agar deployment menunggu workflow CI berhasil.
 
-## Deployment web ke Fly.io
+## Deployment web ke Railway
 
 Webapp dibangun dari root repository menggunakan
-[`apps/web/Dockerfile`](apps/web/Dockerfile) dan konfigurasi
-[`fly.toml`](./fly.toml). App Fly.io menggunakan nama `indorax-tahir`; API tetap
-berjalan di Railway. GitHub Actions workflow
-[`fly-deploy.yml`](.github/workflows/fly-deploy.yml) deploy setelah CI berhasil
-untuk push ke `main`, dan juga dapat dijalankan manual dari tab **Actions**.
-Workflow memerlukan repository secret `FLY_API_TOKEN`; buat token khusus app
-dengan `flyctl tokens create deploy --app indorax-tahir` lalu simpan sebagai
-secret tersebut. Build arguments `VITE_*` di `fly.toml` adalah konfigurasi
-publik frontend, bukan tempat untuk menyimpan secret.
+[`apps/web/Dockerfile`](apps/web/Dockerfile). Service Railway `indorax-tahir`
+menggunakan domain `https://indorax-tahir.up.railway.app`; URL API dan Dynamic
+environment ID diberikan melalui variabel build `VITE_API_URL` dan
+`VITE_DYNAMIC_ENVIRONMENT_ID`.
 
-Origin `https://indorax-tahir.fly.dev` harus tercantum di `CORS_ORIGINS` pada
-service API Railway agar browser dapat mengakses API.
+GitHub Actions workflow
+[`railway-web-deploy.yml`](.github/workflows/railway-web-deploy.yml) deploy
+setelah CI berhasil untuk push ke `main`, dan dapat dijalankan manual dari tab
+**Actions**. Workflow memerlukan repository secret `RAILWAY_TOKEN` yang berisi
+project token dari Railway. API berjalan di
+`https://indorax-api.up.railway.app`; pastikan origin web Railway tercantum di
+`CORS_ORIGINS` pada service API.
 
 ## Persiapan lokal
 
@@ -77,10 +73,14 @@ Atur nilai environment di `.env` sebelum memulai layanan:
 | `OP_SEPOLIA_RPC_URL` | Endpoint RPC Optimism Sepolia yang digunakan untuk pembacaan on-chain. |
 | `CORS_ORIGINS` | Origin web yang dipisahkan koma dan diizinkan memanggil API, seperti `http://localhost:5173`. |
 | `VITE_API_URL` | URL dasar API untuk aplikasi web. Biarkan kosong saat API disajikan dari origin yang sama. |
+| `XOPAY_INTERNAL_WITHDRAWAL_URL` | URL endpoint internal XoPay `POST /api/internal/withdrawals`; harus menggunakan HTTPS kecuali localhost. |
+| `INDORAX_WITHDRAWAL_API_KEY` | Bearer key acak minimal 32 karakter; nilainya harus sama dengan konfigurasi XoPay dan hanya disimpan di backend. |
 
 Skema database ada di
 [`apps/api/src/database/schema.sql`](apps/api/src/database/schema.sql). Terapkan
 skema tersebut hanya ke database baru yang kosong, misalnya melalui Neon SQL Editor.
+Untuk database yang sudah berisi data, jalankan `pnpm run db:migrate` sebelum
+men-deploy versi API ini.
 
 Mulai API dan aplikasi web di terminal terpisah:
 
@@ -90,7 +90,8 @@ pnpm run dev:web
 ```
 
 Worker dapat dimulai secara terpisah dengan `pnpm run dev:worker`; saat ini worker
-hanya memeriksa konfigurasi dan mengirim heartbeat.
+hanya memeriksa konfigurasi dan mengirim heartbeat. Outbox withdrawal IDR ke
+XoPay diproses oleh background processor di proses API.
 
 ## Skrip yang tersedia
 
@@ -110,5 +111,22 @@ hanya memeriksa konfigurasi dan mengirim heartbeat.
 - `POST /api/webhooks/dynamic` - Penerima webhook Dynamic.
 - `GET /api/auth/me` dan `POST /api/auth/synchronize` - Operasi akun
   terautentikasi.
+- `POST /api/withdrawals` - Customer memindahkan saldo IDR ke XoPay dengan
+  header `Idempotency-Key` dan body `{ "amount": 50000 }`.
+- `GET /api/withdrawals` dan `GET /api/withdrawals/:withdrawalId` - Riwayat dan
+  status withdrawal milik customer yang sedang login.
 - `GET /api/wallet/onchain` - Saldo Optimism Sepolia terautentikasi.
 - `GET /api/owner/treasury-automation` - Status delegation khusus owner.
+
+### Withdrawal IDR ke XoPay
+
+Email dari Dynamic access token dipakai untuk mencari tepat satu akun XoPay
+aktif yang mempunyai Google identity dengan `email_verified = TRUE` dan alamat
+email yang sama, tanpa membedakan kapitalisasi. Request mengurangi saldo
+tersedia customer dan mengkredit saldo reserved owner Indorax. Sebelum request
+dikirim ke XoPay, Indorax mendebit kembali saldo reserved owner dan mencatat
+tahap tersebut secara idempotent. XoPay lalu mengkredit treasury `indorax`,
+mendebit treasury untuk transfer, kemudian mengkredit customer dalam satu
+transaksi database yang idempotent berdasarkan withdrawal ID. Jika XoPay
+menolak secara definitif, Indorax mengembalikan saldo customer; kegagalan
+jaringan dijadwalkan untuk dicoba ulang.

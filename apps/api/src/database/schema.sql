@@ -53,6 +53,35 @@ CREATE TABLE public."conversions" (
   CONSTRAINT "conversions_completed_amounts_check" CHECK (status <> 'COMPLETED'::text OR idr_amount IS NOT NULL AND usdc_amount_atomic IS NOT NULL)
 );
 
+CREATE TABLE public."idr_withdrawals" (
+  "id" uuid DEFAULT gen_random_uuid() NOT NULL,
+  "account_id" uuid NOT NULL,
+  "owner_account_id" uuid NOT NULL,
+  "customer_email" text NOT NULL,
+  "amount" bigint NOT NULL,
+  "owner_debited_at" timestamp with time zone,
+  "idempotency_key" text NOT NULL,
+  "status" text DEFAULT 'PENDING'::text NOT NULL,
+  "attempts" integer DEFAULT 0 NOT NULL,
+  "next_attempt_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "lease_until" timestamp with time zone,
+  "last_error" text,
+  "failure_reason" text,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "completed_at" timestamp with time zone,
+  CONSTRAINT "idr_withdrawals_account_id_fkey" FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT,
+  CONSTRAINT "idr_withdrawals_amount_positive" CHECK (amount > 0),
+  CONSTRAINT "idr_withdrawals_attempts_nonnegative" CHECK (attempts >= 0),
+  CONSTRAINT "idr_withdrawals_completion_check" CHECK (status = 'COMPLETED'::text AND completed_at IS NOT NULL OR status <> 'COMPLETED'::text AND completed_at IS NULL),
+  CONSTRAINT "idr_withdrawals_distinct_accounts" CHECK (account_id <> owner_account_id),
+  CONSTRAINT "idr_withdrawals_failure_check" CHECK (status = 'FAILED'::text AND failure_reason IS NOT NULL OR status <> 'FAILED'::text AND failure_reason IS NULL),
+  CONSTRAINT "idr_withdrawals_idempotency_key_length" CHECK (length(idempotency_key) >= 1 AND length(idempotency_key) <= 128),
+  CONSTRAINT "idr_withdrawals_owner_account_id_fkey" FOREIGN KEY (owner_account_id) REFERENCES accounts(id) ON DELETE RESTRICT,
+  CONSTRAINT "idr_withdrawals_pkey" PRIMARY KEY (id),
+  CONSTRAINT "idr_withdrawals_status_check" CHECK (status = ANY (ARRAY['PENDING'::text, 'PROCESSING'::text, 'COMPLETED'::text, 'FAILED'::text]))
+);
+
 CREATE TABLE public."dynamic_webhook_events" (
   "event_id" text NOT NULL,
   "message_id" text NOT NULL,
@@ -72,6 +101,7 @@ CREATE TABLE public."idr_ledger_entries" (
   "id" uuid DEFAULT gen_random_uuid() NOT NULL,
   "wallet_id" uuid NOT NULL,
   "conversion_id" uuid,
+  "withdrawal_id" uuid,
   "entry_type" text NOT NULL,
   "amount" bigint NOT NULL,
   "available_balance_after" bigint NOT NULL,
@@ -81,9 +111,11 @@ CREATE TABLE public."idr_ledger_entries" (
   CONSTRAINT "idr_ledger_entries_amount_check" CHECK (amount > 0),
   CONSTRAINT "idr_ledger_entries_available_balance_after_check" CHECK (available_balance_after >= 0),
   CONSTRAINT "idr_ledger_entries_entry_type_check" CHECK (entry_type = ANY (ARRAY['INITIAL_CREDIT'::text, 'RESERVE'::text, 'RELEASE'::text, 'DEBIT'::text, 'CREDIT'::text])),
+  CONSTRAINT "idr_ledger_entries_single_operation_check" CHECK (NOT (conversion_id IS NOT NULL AND withdrawal_id IS NOT NULL)),
   CONSTRAINT "idr_ledger_entries_pkey" PRIMARY KEY (id),
   CONSTRAINT "idr_ledger_entries_reference_key_key" UNIQUE (reference_key),
-  CONSTRAINT "idr_ledger_entries_reserved_balance_after_check" CHECK (reserved_balance_after >= 0)
+  CONSTRAINT "idr_ledger_entries_reserved_balance_after_check" CHECK (reserved_balance_after >= 0),
+  CONSTRAINT "idr_ledger_entries_withdrawal_id_fkey" FOREIGN KEY (withdrawal_id) REFERENCES idr_withdrawals(id) ON DELETE RESTRICT
 );
 
 CREATE TABLE public."idr_wallets" (
@@ -140,6 +172,10 @@ CREATE UNIQUE INDEX conversions_source_tx_hash_unique ON public.conversions USIN
 CREATE INDEX conversions_status_created_at_idx ON public.conversions USING btree (status, created_at) WHERE (status = ANY (ARRAY['PENDING'::text, 'PROCESSING'::text]));
 CREATE INDEX dynamic_webhook_events_name_created_idx ON public.dynamic_webhook_events USING btree (event_name, created_at DESC);
 CREATE INDEX idr_ledger_wallet_created_idx ON public.idr_ledger_entries USING btree (wallet_id, created_at DESC);
+CREATE INDEX idr_ledger_withdrawal_idx ON public.idr_ledger_entries USING btree (withdrawal_id, created_at DESC) WHERE (withdrawal_id IS NOT NULL);
+CREATE INDEX idr_withdrawals_account_created_idx ON public.idr_withdrawals USING btree (account_id, created_at DESC);
+CREATE UNIQUE INDEX idr_withdrawals_account_idempotency_unique ON public.idr_withdrawals USING btree (account_id, idempotency_key);
+CREATE INDEX idr_withdrawals_ready_idx ON public.idr_withdrawals USING btree (status, next_attempt_at, created_at) WHERE (status = ANY (ARRAY['PENDING'::text, 'PROCESSING'::text]));
 CREATE UNIQUE INDEX treasury_delegations_active_owner_unique ON public.treasury_delegations USING btree (owner_account_id) WHERE (status = 'ACTIVE'::text);
 CREATE UNIQUE INDEX treasury_delegations_public_key_unique_ci ON public.treasury_delegations USING btree (lower(public_key));
 

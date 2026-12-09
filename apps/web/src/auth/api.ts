@@ -84,6 +84,16 @@ export interface ConversionRecord {
   completedAt: string | null;
 }
 
+export interface WithdrawalRecord {
+  id: string;
+  amount: number;
+  currency: 'IDR';
+  status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+  createdAt: string;
+  completedAt: string | null;
+  failureReason: string | null;
+}
+
 async function authenticatedRequest<T>(
   path: string,
   init?: RequestInit
@@ -257,4 +267,39 @@ export async function fetchConversionHistory(
   }>(`/api/conversions?limit=${encodeURIComponent(String(limit))}`);
 
   return body.conversions;
+}
+
+export async function submitWithdrawal(
+  amount: number,
+  idempotencyKey: string
+): Promise<WithdrawalRecord> {
+  const body = await authenticatedRequest<{
+    withdrawal: WithdrawalRecord;
+  }>('/api/withdrawals', {
+    method: 'POST',
+    headers: {
+      'Idempotency-Key': idempotencyKey
+    },
+    body: JSON.stringify({ amount })
+  });
+
+  return body.withdrawal;
+}
+
+export async function fetchWithdrawalStatus(
+  withdrawalId: string
+): Promise<WithdrawalRecord> {
+  const body = await authenticatedRequest<{
+    withdrawal: WithdrawalRecord;
+  }>(`/api/withdrawals/${encodeURIComponent(withdrawalId)}`);
+
+  return body.withdrawal;
+}
+
+export async function fetchWithdrawalHistory(): Promise<WithdrawalRecord[]> {
+  const body = await authenticatedRequest<{
+    withdrawals: WithdrawalRecord[];
+  }>('/api/withdrawals');
+
+  return body.withdrawals;
 }

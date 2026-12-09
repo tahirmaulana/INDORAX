@@ -1,12 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useDynamicContext } from '@dynamic-labs/sdk-react-core';
 import { INDORAXX_CONFIG } from '@indoraxx/shared';
 import {
   fetchApiConfig,
   fetchOnchainBalances,
+  fetchWithdrawalHistory,
+  fetchWithdrawalStatus,
+  submitWithdrawal,
   synchronizeAuthenticatedAccount,
   type OnchainBalances,
-  type SynchronizedProfile
+  type SynchronizedProfile,
+  type WithdrawalRecord
 } from '../auth/api';
 import idrLogoUrl from '../../assets/images/idr.png';
 import usdcLogoUrl from '../../assets/images/usdc.png';
@@ -45,6 +49,14 @@ export function WalletPage() {
     useState<string | null>(null);
   const [chainError, setChainError] =
     useState<string | null>(null);
+  const [withdrawalAmount, setWithdrawalAmount] = useState('');
+  const [withdrawal, setWithdrawal] =
+    useState<WithdrawalRecord | null>(null);
+  const [withdrawalError, setWithdrawalError] =
+    useState<string | null>(null);
+  const [submittingWithdrawal, setSubmittingWithdrawal] =
+    useState(false);
+  const withdrawalIdempotencyKey = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -54,8 +66,30 @@ export function WalletPage() {
       setOnchain(null);
       setSyncError(null);
       setChainError(null);
+      setWithdrawal(null);
+      setWithdrawalError(null);
       return;
     }
+
+    setWithdrawal(null);
+    setWithdrawalError(null);
+
+    void fetchWithdrawalHistory()
+      .then((withdrawals) => {
+        if (!cancelled) {
+          setWithdrawal(withdrawals[0] ?? null);
+          setWithdrawalError(null);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setWithdrawalError(
+            error instanceof Error
+              ? error.message
+              : 'Withdrawal history could not be loaded'
+          );
+        }
+      });
 
     void fetchApiConfig()
       .then((config) => {
@@ -109,6 +143,146 @@ export function WalletPage() {
       cancelled = true;
     };
   }, [isAuthenticated, walletAddress]);
+
+  useEffect(() => {
+    if (
+      !withdrawal ||
+      withdrawal.status === 'COMPLETED' ||
+      withdrawal.status === 'FAILED' ||
+      !walletAddress
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    let polling = false;
+    const interval = window.setInterval(() => {
+      if (polling) {
+        return;
+      }
+
+      polling = true;
+      void fetchWithdrawalStatus(withdrawal.id)
+        .then(async (updated) => {
+          if (cancelled) {
+            return;
+          }
+
+          setWithdrawal(updated);
+          setWithdrawalError(null);
+
+          if (
+            updated.status === 'COMPLETED' ||
+            updated.status === 'FAILED'
+          ) {
+            window.clearInterval(interval);
+
+            try {
+              const refreshedProfile =
+                await synchronizeAuthenticatedAccount(walletAddress);
+
+              if (!cancelled) {
+                setProfile(refreshedProfile);
+              }
+            } catch (error: unknown) {
+              if (!cancelled) {
+                setSyncError(
+                  error instanceof Error
+                    ? error.message
+                    : 'Account synchronization failed'
+                );
+              }
+            }
+          }
+        })
+        .catch((error: unknown) => {
+          if (!cancelled) {
+            setWithdrawalError(
+              error instanceof Error
+                ? error.message
+                : 'Withdrawal status could not be refreshed'
+            );
+          }
+        })
+        .finally(() => {
+          polling = false;
+        });
+    }, 3_000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [withdrawal?.id, walletAddress]);
+
+  async function handleWithdrawalSubmit(
+    event: FormEvent<HTMLFormElement>
+  ): Promise<void> {
+    event.preventDefault();
+    const amount = Number(withdrawalAmount);
+
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      setWithdrawalError('Masukkan nominal IDR berupa bilangan bulat positif.');
+      return;
+    }
+
+    if (amount > idrAvailable) {
+      setWithdrawalError('Saldo IDR yang tersedia tidak mencukupi.');
+      return;
+    }
+
+    if (!walletAddress || !user?.email || profile?.role !== 'USER') {
+      setWithdrawalError(
+        'Withdrawal memerlukan akun customer dengan email yang tersedia.'
+      );
+      return;
+    }
+
+    if (!withdrawalIdempotencyKey.current) {
+      try {
+        withdrawalIdempotencyKey.current =
+          globalThis.crypto.randomUUID();
+      } catch {
+        setWithdrawalError(
+          'Perangkat ini tidak dapat membuat kunci withdrawal yang aman.'
+        );
+        return;
+      }
+    }
+
+    setSubmittingWithdrawal(true);
+    setWithdrawalError(null);
+
+    try {
+      const submitted = await submitWithdrawal(
+        amount,
+        withdrawalIdempotencyKey.current
+      );
+      setWithdrawal(submitted);
+      setWithdrawalAmount('');
+      withdrawalIdempotencyKey.current = null;
+
+      try {
+        const refreshedProfile =
+          await synchronizeAuthenticatedAccount(walletAddress);
+        setProfile(refreshedProfile);
+      } catch (error: unknown) {
+        setSyncError(
+          error instanceof Error
+            ? error.message
+            : 'Account synchronization failed'
+        );
+      }
+    } catch (error: unknown) {
+      setWithdrawalError(
+        error instanceof Error
+          ? error.message
+          : 'Withdrawal could not be submitted'
+      );
+    } finally {
+      setSubmittingWithdrawal(false);
+    }
+  }
 
   const idrAvailable = profile?.idrAvailable ?? 0;
   const idrReserved = profile?.idrReserved ?? 0;
@@ -221,6 +395,85 @@ export function WalletPage() {
           </tbody>
         </table>
       </div>
+
+      {profile?.role === 'USER' && (
+        <article className="withdrawal-panel">
+          <h2>Tarik saldo IDR ke XoPay</h2>
+          <p>
+            Saldo akan ditahan selama proses. Email Dynamic dipakai untuk
+            mencocokkan akun XoPay dan harus terverifikasi di Google pada XoPay.
+          </p>
+          {user?.email && (
+            <p className="withdrawal-email">
+              Email akun: <strong>{user.email}</strong>
+            </p>
+          )}
+          {!user?.email && (
+            <p role="alert">
+              Akun Dynamic ini belum menyediakan email untuk pencocokan akun XoPay.
+            </p>
+          )}
+
+          <form
+            className="withdrawal-form"
+            onSubmit={(event) => void handleWithdrawalSubmit(event)}
+          >
+            <label htmlFor="withdrawal-idr-amount">
+              Nominal IDR
+            </label>
+            <input
+              id="withdrawal-idr-amount"
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              value={withdrawalAmount}
+              onChange={(event) => {
+                withdrawalIdempotencyKey.current = null;
+                setWithdrawalAmount(event.target.value);
+              }}
+              placeholder="Contoh: 50000"
+              disabled={submittingWithdrawal}
+              required
+            />
+            <button
+              type="submit"
+              className="indodax-btn-primary"
+              disabled={submittingWithdrawal || !user?.email}
+            >
+              {submittingWithdrawal
+                ? 'Memproses...'
+                : 'Tarik ke XoPay'}
+            </button>
+          </form>
+
+          {withdrawalError && (
+            <div className="error-notice" role="alert">
+              {withdrawalError}
+            </div>
+          )}
+
+          {withdrawal && (
+            <div className="withdrawal-status" role="status">
+              <strong>
+                Withdrawal {withdrawal.status.toLowerCase()}
+              </strong>
+              <span>{formatIdr(withdrawal.amount)}</span>
+              {withdrawal.status === 'PENDING' ||
+              withdrawal.status === 'PROCESSING' ? (
+                <span>
+                  Dana sedang ditahan sampai konfirmasi XoPay diterima.
+                </span>
+              ) : null}
+              {withdrawal.failureReason && (
+                <span>
+                  Dana telah dikembalikan ke saldo tersedia. Kode:
+                  {' '}{withdrawal.failureReason}
+                </span>
+              )}
+            </div>
+          )}
+        </article>
+      )}
 
       {user && primaryWallet?.address && (
         <div className="wallet-address-panel">
