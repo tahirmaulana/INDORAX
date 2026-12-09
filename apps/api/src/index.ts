@@ -60,7 +60,8 @@ import {
   failCryptoPayment,
   getCryptoPayment,
   listCryptoPayments,
-  CryptoPaymentError
+  CryptoPaymentError,
+  resolveCryptoPaymentQr
 } from './crypto-payments/service.js';
 import {
   createDooitCredential,
@@ -897,6 +898,37 @@ app.get('/api/withdrawals/:withdrawalId', async (context) => {
       { error: 'Withdrawal status could not be read' },
       500
     );
+  }
+});
+
+app.post('/api/crypto-payments/resolve', async (context) => {
+  let identity;
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json({ error: 'Authentication required' }, 401);
+  }
+
+  try {
+    const body: unknown = await context.req.json().catch(() => null);
+    if (
+      !isRequestBody(body) ||
+      typeof body.qr !== 'string' ||
+      !body.qr.trim() ||
+      body.qr.length > 4096
+    ) {
+      return context.json({ error: 'A valid XoPay QR is required' }, 400);
+    }
+    const resolution = await resolveCryptoPaymentQr(identity.email, body.qr);
+    return context.json({ resolution });
+  } catch (error) {
+    if (error instanceof CryptoPaymentError) {
+      return context.json({ error: error.message }, error.statusCode);
+    }
+    console.error('[indoraxx-api] Crypto Pay QR resolution failed', error);
+    return context.json({ error: 'XoPay QR could not be resolved' }, 503);
   }
 });
 

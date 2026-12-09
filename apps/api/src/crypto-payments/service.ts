@@ -39,6 +39,7 @@ import {
   requestXopayCryptoPayout,
   resolveXopayCryptoQr,
   XopayCryptoPayError,
+  type XopayCryptoQrResolution,
   type XopayCryptoCheckout
 } from './xopay-client.js';
 import {
@@ -176,23 +177,12 @@ function getAssetAmount(fiatAmount: number, rateIdrPerUsdc: number): string {
   return atomic.toString();
 }
 
-export async function createCryptoPayment(
-  dynamicUserId: string,
-  emailValue: string | null,
-  input: CreateCryptoPaymentInput
-): Promise<ReturnType<typeof mapCryptoPayment>> {
-  const email = normalizeWithdrawalEmail(emailValue ?? '');
-  if (!email) {
-    throw new CryptoPaymentError(409, 'A verified account email is required for Crypto Pay');
-  }
-  if (!input.qr.trim() || input.qr.length > 4096) {
+async function resolveFixedXopayQr(qr: string): Promise<XopayCryptoQrResolution> {
+  if (!qr.trim() || qr.length > 4096) {
     throw new CryptoPaymentError(400, 'A valid XoPay QR is required');
   }
-  const assetReference = INDORAXX_CONFIG.token.symbol;
-
-  let amount: number;
   try {
-    ({ amount } = await resolveXopayCryptoQr(input.qr));
+    return await resolveXopayCryptoQr(qr);
   } catch (error) {
     if (error instanceof XopayCryptoPayError) {
       const statusCode = error.statusCode === 410 ? 409 : error.statusCode;
@@ -202,6 +192,43 @@ export async function createCryptoPayment(
     }
     throw error;
   }
+}
+
+export async function resolveCryptoPaymentQr(
+  emailValue: string | null,
+  qr: string
+): Promise<{
+  amount: number;
+  currency: 'IDR';
+  assetAmountAtomic: string;
+  rateIdrPerUsdc: number;
+  merchant: XopayCryptoQrResolution['merchant'];
+}> {
+  if (!normalizeWithdrawalEmail(emailValue ?? '')) {
+    throw new CryptoPaymentError(409, 'A verified account email is required for Crypto Pay');
+  }
+  const resolution = await resolveFixedXopayQr(qr);
+  const rateIdrPerUsdc = getMarketRates().usdc.rate;
+  return {
+    amount: resolution.amount,
+    currency: 'IDR',
+    assetAmountAtomic: getAssetAmount(resolution.amount, rateIdrPerUsdc),
+    rateIdrPerUsdc,
+    merchant: resolution.merchant
+  };
+}
+
+export async function createCryptoPayment(
+  dynamicUserId: string,
+  emailValue: string | null,
+  input: CreateCryptoPaymentInput
+): Promise<ReturnType<typeof mapCryptoPayment>> {
+  const email = normalizeWithdrawalEmail(emailValue ?? '');
+  if (!email) {
+    throw new CryptoPaymentError(409, 'A verified account email is required for Crypto Pay');
+  }
+  const assetReference = INDORAXX_CONFIG.token.symbol;
+  const { amount } = await resolveFixedXopayQr(input.qr);
 
   if (!Number.isSafeInteger(amount) || amount <= 0) {
     throw new CryptoPaymentError(400, 'XoPay returned an invalid QR amount');

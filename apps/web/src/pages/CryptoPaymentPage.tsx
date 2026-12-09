@@ -17,6 +17,8 @@ import {
   failCryptoPayment,
   fetchCryptoPayment,
   fetchCryptoPaymentHistory,
+  resolveCryptoPaymentQr,
+  type CryptoPaymentQrResolution,
   type CryptoPaymentRecord
 } from '../auth/api';
 import { signAndReportCryptoLock } from './cryptoPayFlow';
@@ -352,6 +354,10 @@ export function CryptoPaymentPage() {
   const { user, primaryWallet } = useDynamicContext();
   const [cameraOpen, setCameraOpen] = useState(false);
   const [payment, setPayment] = useState<CryptoPaymentRecord | null>(null);
+  const [qrPreview, setQrPreview] = useState<{
+    qr: string;
+    resolution: CryptoPaymentQrResolution;
+  } | null>(null);
   const [pendingLockHash, setPendingLockHash] = useState('');
   const [pendingResolutionHash, setPendingResolutionHash] = useState('');
   const [pendingRefundHash, setPendingRefundHash] = useState('');
@@ -364,18 +370,31 @@ export function CryptoPaymentPage() {
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
   const scannerControlsRef = useRef<IScannerControls | null>(null);
 
-  const startCheckout = useCallback(async (qr: string): Promise<void> => {
+  const resolveScannedQr = useCallback(async (qr: string): Promise<void> => {
     if (!qr.trim()) {
       setError('QR tidak valid.');
       return;
     }
+    setBusy(true);
+    setCameraOpen(false);
+    setError('');
+    try {
+      const resolution = await resolveCryptoPaymentQr(qr.trim());
+      setQrPreview({ qr: qr.trim(), resolution });
+    } catch (resolutionError) {
+      setError(getErrorMessage(resolutionError));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const startCheckout = useCallback(async (qr: string): Promise<void> => {
     if (!primaryWallet) {
       setError('Hubungkan wallet Dynamic untuk melanjutkan Crypto Pay.');
       return;
     }
 
     setBusy(true);
-    setCameraOpen(false);
     setError('');
     try {
       const created = await createCryptoPayment(
@@ -383,6 +402,7 @@ export function CryptoPaymentPage() {
         crypto.randomUUID()
       );
       setPayment(created);
+      setQrPreview(null);
     } catch (createError) {
       setError(getErrorMessage(createError));
     } finally {
@@ -402,8 +422,8 @@ export function CryptoPaymentPage() {
       '',
       `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`
     );
-    void startCheckout(scannedQr);
-  }, [startCheckout]);
+    void resolveScannedQr(scannedQr);
+  }, [resolveScannedQr]);
 
   useEffect(() => {
     if (!user) {
@@ -430,7 +450,7 @@ export function CryptoPaymentPage() {
   }, [user]);
 
   useEffect(() => {
-    if (!cameraOpen || payment || !user) {
+    if (!cameraOpen || payment || qrPreview || !user) {
       return;
     }
     let cancelled = false;
@@ -463,7 +483,7 @@ export function CryptoPaymentPage() {
             controls?.stop();
             setCameraOpen(false);
             setError('');
-            void startCheckout(scannedQr);
+            void resolveScannedQr(scannedQr);
           }
         );
         scannerControlsRef.current = controls;
@@ -485,7 +505,7 @@ export function CryptoPaymentPage() {
       scannerControlsRef.current?.stop();
       scannerControlsRef.current = null;
     };
-  }, [cameraOpen, payment, startCheckout, user]);
+  }, [cameraOpen, payment, qrPreview, resolveScannedQr, user]);
 
   useEffect(() => {
     if (!payment || !isTerminal(payment)) {
@@ -1160,7 +1180,7 @@ export function CryptoPaymentPage() {
         <h1>Crypto Pay</h1>
       </header>
 
-      {!payment && (
+      {!payment && !qrPreview && (
         <div className="crypto-pay-card">
           {!cameraOpen ? (
             <button
@@ -1192,6 +1212,60 @@ export function CryptoPaymentPage() {
               </button>
             </>
           )}
+        </div>
+      )}
+
+      {qrPreview && !payment && (
+        <div className="crypto-pay-card">
+          <section className="crypto-pay-confirmation">
+            <h2>QR XoPay terverifikasi</h2>
+            <dl>
+              <div>
+                <dt>Kepada</dt>
+                <dd>
+                  <strong>{qrPreview.resolution.merchant.displayName}</strong>
+                  <span>@{qrPreview.resolution.merchant.username}</span>
+                </dd>
+              </div>
+              <div className="crypto-pay-confirmation-amount">
+                <dt>Nominal merchant</dt>
+                <dd>{formatIdr(qrPreview.resolution.amount)}</dd>
+              </div>
+              <div className="crypto-pay-confirmation-amount">
+                <dt>Estimasi USDC</dt>
+                <dd>{formatUsdcAtomic(qrPreview.resolution.assetAmountAtomic)}</dd>
+              </div>
+              <div>
+                <dt>Kurs aktif</dt>
+                <dd>
+                  1 USDC = {qrPreview.resolution.rateIdrPerUsdc.toLocaleString('id-ID')} IDR
+                </dd>
+              </div>
+            </dl>
+            <p className="crypto-pay-note">
+              Kurs dan jumlah USDC final akan ditampilkan kembali sebelum pembayaran dilanjutkan.
+            </p>
+            <button
+              className="crypto-pay-button"
+              type="button"
+              onClick={() => void startCheckout(qrPreview.qr)}
+              disabled={busy}
+            >
+              {busy ? 'Menyiapkan checkout…' : 'Lanjutkan'}
+            </button>
+            <button
+              className="crypto-pay-secondary"
+              type="button"
+              onClick={() => {
+                setQrPreview(null);
+                setError('');
+                setCameraOpen(true);
+              }}
+              disabled={busy}
+            >
+              Pindai QR lain
+            </button>
+          </section>
         </div>
       )}
 

@@ -105,6 +105,17 @@ export interface DepositRecord {
   failureReason: string | null;
 }
 
+export interface CryptoPaymentQrResolution {
+  amount: number;
+  currency: 'IDR';
+  assetAmountAtomic: string;
+  rateIdrPerUsdc: number;
+  merchant: {
+    username: string;
+    displayName: string;
+  };
+}
+
 export interface CryptoPaymentRecord {
   id: string;
   amount: number;
@@ -399,6 +410,18 @@ export async function fetchDepositHistory(): Promise<DepositRecord[]> {
   }>('/api/deposits');
 
   return body.deposits;
+}
+
+export async function resolveCryptoPaymentQr(
+  qr: string
+): Promise<CryptoPaymentQrResolution> {
+  const body = await authenticatedRequest<{
+    resolution: CryptoPaymentQrResolution;
+  }>('/api/crypto-payments/resolve', {
+    method: 'POST',
+    body: JSON.stringify({ qr })
+  });
+  return body.resolution;
 }
 
 export async function createCryptoPayment(
