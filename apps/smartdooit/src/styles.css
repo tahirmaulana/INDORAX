@@ -1,56 +1,305 @@
+.crypto-pay-page {
+  width: min(100%, 980px);
+  margin: 0 auto;
+  padding: 28px clamp(18px, 3vw, 36px) 48px;
+  display: grid;
+  gap: 24px;
+  color: #183448;
+}
+
 .crypto-pay-header {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 18px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid #e7eef3;
+}
+
+.crypto-pay-title-group {
+  display: grid;
+  gap: 5px;
+}
+
+.crypto-pay-eyebrow,
+.crypto-pay-step {
+  margin: 0;
+  color: #1584ad;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.crypto-pay-title-group h1 {
+  margin: 0;
+  color: #183448;
+  font-size: clamp(26px, 3vw, 34px);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1.15;
+}
+
+.crypto-pay-subtitle {
+  margin: 2px 0 0;
+  color: #718291;
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .crypto-pay-account {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  max-width: 100%;
+  padding: 9px 12px 9px 9px;
+  border: 1px solid #e4edf3;
+  border-radius: 15px;
+  background: #fff;
+}
+
+.crypto-pay-account-avatar {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
   display: grid;
-  justify-items: end;
-  gap: 4px;
-  color: var(--muted);
+  place-items: center;
+  border-radius: 12px;
+  color: #087ba7;
+  background: #e8f6fb;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.crypto-pay-account-info {
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+  color: #607181;
+  font-size: 11px;
+}
+
+.crypto-pay-account-info strong {
+  overflow: hidden;
+  color: #243f51;
   font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crypto-pay-account-label {
+  color: #8795a1;
+  font-size: 10px;
 }
 
 .crypto-pay-link {
-  padding: 0;
+  margin-left: 8px;
+  padding: 7px 10px;
+  flex: 0 0 auto;
   border: 0;
-  color: var(--primary-dark);
+  border-radius: 9px;
+  color: #647888;
   background: transparent;
-  font-size: 12px;
+  font-size: 11px;
+  font-weight: 600;
   cursor: pointer;
+  transition: color 150ms ease, background 150ms ease;
+}
+
+.crypto-pay-link:hover {
+  color: #a03b3b;
+  background: #fff1f0;
+}
+
+.crypto-pay-card {
+  width: min(100%, 590px);
+  margin: 0 auto;
+  padding: clamp(22px, 4vw, 36px);
+  display: grid;
+  gap: 18px;
+  border: 1px solid #e4edf3;
+  border-radius: 22px;
+  background: #fff;
+  box-shadow: 0 16px 42px rgba(26, 63, 84, 0.08);
+}
+
+.crypto-pay-card h2 {
+  margin: 0;
+  color: #183448;
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+
+.crypto-pay-card-heading {
+  display: grid;
+  gap: 7px;
+}
+
+.crypto-pay-note {
+  margin: 0;
+  color: #718291;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.crypto-pay-card label {
+  margin-bottom: -11px;
+  color: #42586a;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.crypto-pay-card input {
+  width: 100%;
+  min-height: 46px;
+  padding: 11px 13px;
+  border: 1px solid #dce6ed;
+  border-radius: 11px;
+  color: #183448;
+  background: #fbfdfe;
+  font-size: 14px;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.crypto-pay-card input:focus {
+  border-color: #1591bd;
+  outline: 0;
+  box-shadow: 0 0 0 3px rgba(21, 145, 189, 0.12);
+}
+
+.crypto-pay-primary,
+.crypto-pay-secondary {
+  min-height: 48px;
+  padding: 12px 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease,
+    box-shadow 150ms ease, transform 150ms ease;
+}
+
+.crypto-pay-primary {
+  border: 1px solid #087eaa;
+  color: #fff;
+  background: linear-gradient(135deg, #0796c8, #0879a4);
+  box-shadow: 0 8px 18px rgba(8, 126, 170, 0.18);
+}
+
+.crypto-pay-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #0789b7, #076d95);
+  box-shadow: 0 10px 22px rgba(8, 126, 170, 0.24);
+  transform: translateY(-1px);
+}
+
+.crypto-pay-primary:disabled,
+.crypto-pay-secondary:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.crypto-pay-primary svg {
+  width: 19px;
+  height: 19px;
+}
+
+.crypto-pay-secondary {
+  border: 1px solid #dce6ed;
+  color: #526a7a;
+  background: #fff;
+}
+
+.crypto-pay-secondary:hover:not(:disabled) {
+  border-color: #b7cbd7;
+  background: #f7fafc;
 }
 
 .crypto-pay-error {
-  margin: 0;
-  padding: 12px 14px;
-  border: 1px solid #f3c5c2;
-  border-radius: 10px;
-  color: #a4261d;
-  background: #fff7f6;
+  width: min(100%, 760px);
+  margin: 0 auto;
+  padding: 13px 16px;
+  border: 1px solid #f0c8c4;
+  border-radius: 12px;
+  color: #9c3932;
+  background: #fff7f5;
+  font-size: 13px;
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 
+.crypto-pay-login {
+  width: min(100%, 470px);
+}
+
 .crypto-pay-home {
+  position: relative;
+  overflow: hidden;
   justify-items: center;
+  padding-top: clamp(30px, 5vw, 46px);
+  padding-bottom: clamp(28px, 4vw, 38px);
   text-align: center;
+  background:
+    radial-gradient(circle at 50% 0, rgba(28, 166, 207, 0.1), transparent 42%),
+    #fff;
 }
 
-.crypto-pay-home p {
-  margin: 0;
-  color: var(--muted);
+.crypto-pay-balance-icon {
+  width: 54px;
+  height: 54px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #d6edf5;
+  border-radius: 17px;
+  color: #087fa9;
+  background: #eff9fc;
 }
 
-.crypto-pay-home > strong {
-  color: #172f42;
-  font-size: 28px;
+.crypto-pay-balance-icon svg {
+  width: 27px;
+  height: 27px;
 }
 
-.crypto-pay-home button {
-  width: min(100%, 320px);
-  margin-top: 6px;
+.crypto-pay-home-label {
+  margin: 0 0 -12px;
+  color: #718291;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.crypto-pay-home-balance {
+  color: #183448;
+  font-size: clamp(30px, 5vw, 40px);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1.2;
+}
+
+.crypto-pay-home .crypto-pay-note {
+  max-width: 360px;
+}
+
+.crypto-pay-home .crypto-pay-primary {
+  width: min(100%, 340px);
+}
+
+.crypto-pay-home-hint {
+  color: #8a9aa6;
+  font-size: 11px;
+}
+
+.crypto-pay-scan-card {
+  width: min(100%, 680px);
+  padding: clamp(14px, 2.5vw, 22px);
+}
+
+.crypto-pay-scan-card > .crypto-pay-note {
+  text-align: center;
 }
 
 .crypto-pay-camera {
@@ -58,13 +307,14 @@
   min-height: 300px;
   aspect-ratio: 4 / 3;
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: 15px;
   background: #10202d;
 }
 
 .crypto-pay-camera video {
   width: 100%;
   height: 100%;
+  display: block;
   object-fit: cover;
 }
 
@@ -74,59 +324,209 @@
   display: grid;
   align-content: center;
   justify-items: center;
-  gap: 16px;
+  gap: 14px;
   color: #fff;
   text-align: center;
   pointer-events: none;
 }
 
 .crypto-pay-scan-frame {
-  width: min(62vw, 260px);
+  width: min(58vw, 250px);
   aspect-ratio: 1;
-  border: 3px solid #fff;
-  border-radius: 18px;
-  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.18);
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  border-radius: 20px;
+  box-shadow: 0 0 0 999px rgba(5, 17, 26, 0.23);
 }
 
 .crypto-pay-scan-overlay span {
-  padding: 6px 10px;
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.58);
-  font-size: 13px;
+  padding: 7px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(9, 25, 36, 0.72);
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .crypto-pay-fixed-amount {
+  padding: 17px 18px;
   display: grid;
-  gap: 4px;
+  gap: 5px;
+  border: 1px solid #d9edf4;
+  border-radius: 14px;
+  background: #f3fafc;
 }
 
 .crypto-pay-fixed-amount span {
-  color: var(--muted);
-  font-size: 13px;
+  color: #718291;
+  font-size: 12px;
 }
 
 .crypto-pay-fixed-amount strong {
-  color: var(--primary-dark);
-  font-size: 26px;
+  color: #087fa9;
+  font-size: 27px;
+  letter-spacing: -0.03em;
+}
+
+.crypto-pay-card dl {
+  width: 100%;
+  margin: 0;
+  display: grid;
+}
+
+.crypto-pay-card dl > div {
+  min-width: 0;
+  padding: 12px 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid #edf1f4;
+}
+
+.crypto-pay-card dl > div:first-child {
+  border-top: 1px solid #edf1f4;
+}
+
+.crypto-pay-card dt {
+  flex: 0 0 auto;
+  color: #718291;
+  font-size: 12px;
+}
+
+.crypto-pay-card dd {
+  min-width: 0;
+  margin: 0;
+  color: #284356;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 .crypto-pay-result {
+  width: min(100%, 600px);
+  justify-items: center;
+  padding: clamp(26px, 5vw, 42px);
   text-align: center;
+}
+
+.crypto-pay-result-icon {
+  width: 68px;
+  height: 68px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #ccebdc;
+  border-radius: 50%;
+  color: #168651;
+  background: #eaf8f0;
+  box-shadow: 0 0 0 8px #f4fbf7;
+}
+
+.crypto-pay-result-icon svg {
+  width: 31px;
+  height: 31px;
+}
+
+.crypto-pay-result-heading {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+
+.crypto-pay-result-heading h2 {
+  font-size: clamp(22px, 3vw, 27px);
 }
 
 .crypto-pay-success {
   margin: 0;
-  color: #12804a;
-  font-weight: 600;
+  color: #718291;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.crypto-pay-receipt {
+  width: 100%;
+  padding: 6px 18px 4px;
+  border: 1px solid #e5edf2;
+  border-radius: 16px;
+  background: #f9fbfc;
+  text-align: left;
+}
+
+.crypto-pay-receipt-amount {
+  padding: 15px 0 17px;
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  border-bottom: 1px dashed #dbe5eb;
+}
+
+.crypto-pay-receipt-amount span {
+  color: #718291;
+  font-size: 12px;
+}
+
+.crypto-pay-receipt-amount strong {
+  color: #183448;
+  font-size: clamp(28px, 4vw, 34px);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+
+.crypto-pay-result .crypto-pay-receipt dl > div:last-child dd {
+  max-width: 68%;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+}
+
+.crypto-pay-result > .crypto-pay-primary {
+  width: 100%;
+}
+
+@media (max-width: 700px) {
+  .crypto-pay-page {
+    gap: 19px;
+    padding-top: 22px;
+  }
+
+  .crypto-pay-header {
+    align-items: flex-start;
+  }
+
+  .crypto-pay-account {
+    width: 100%;
+  }
 }
 
 @media (max-width: 540px) {
-  .crypto-pay-account {
-    width: 100%;
-    justify-items: start;
+  .crypto-pay-page {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+
+  .crypto-pay-card {
+    border-radius: 18px;
+  }
+
+  .crypto-pay-scan-card {
+    padding: 12px;
   }
 
   .crypto-pay-camera {
     min-height: 240px;
+  }
+
+  .crypto-pay-account {
+    gap: 9px;
+    padding-right: 8px;
+  }
+
+  .crypto-pay-link {
+    margin-left: auto;
+  }
+
+  .crypto-pay-receipt {
+    padding-right: 13px;
+    padding-left: 13px;
   }
 }

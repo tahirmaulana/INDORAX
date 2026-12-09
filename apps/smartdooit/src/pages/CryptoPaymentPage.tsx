@@ -335,8 +335,13 @@ export function CryptoPaymentPage() {
     return (
       <section className="crypto-pay-page">
         <header className="crypto-pay-header">
-          <p>INDORAX · XoPay</p>
-          <h1>Crypto Pay</h1>
+          <div className="crypto-pay-title-group">
+            <p className="crypto-pay-eyebrow">INDORAX / XOPAY</p>
+            <h1>Crypto Pay</h1>
+            <p className="crypto-pay-subtitle">
+              Bayar tagihan dengan saldo IDR XoPay.
+            </p>
+          </div>
         </header>
         <div className="crypto-pay-card">
           <p className="crypto-pay-error">
@@ -351,15 +356,29 @@ export function CryptoPaymentPage() {
   return (
     <section className="crypto-pay-page">
       <header className="crypto-pay-header">
-        <div>
-          <p>INDORAX · XoPay</p>
+        <div className="crypto-pay-title-group">
+          <p className="crypto-pay-eyebrow">INDORAX / XOPAY</p>
           <h1>Crypto Pay</h1>
+          <p className="crypto-pay-subtitle">
+            Bayar tagihan dengan saldo IDR XoPay.
+          </p>
         </div>
         {wallet ? (
           <div className="crypto-pay-account">
-            <span>{wallet.displayName} · @{wallet.username}</span>
-            <button type="button" className="crypto-pay-link" onClick={handleLogout}>
-              Keluar dari XoPay
+            <div className="crypto-pay-account-avatar" aria-hidden="true">
+              {wallet.displayName.slice(0, 1).toUpperCase()}
+            </div>
+            <div className="crypto-pay-account-info">
+              <span className="crypto-pay-account-label">Akun XoPay</span>
+              <strong>{wallet.displayName}</strong>
+              <span>@{wallet.username}</span>
+            </div>
+            <button
+              type="button"
+              className="crypto-pay-link"
+              onClick={handleLogout}
+            >
+              Keluar
             </button>
           </div>
         ) : null}
@@ -372,10 +391,16 @@ export function CryptoPaymentPage() {
       ) : null}
 
       {!wallet ? (
-        <form className="crypto-pay-card" onSubmit={handleLogin}>
-          <h2>Masuk ke akun XoPay</h2>
+        <form
+          className="crypto-pay-card crypto-pay-login"
+          onSubmit={handleLogin}
+        >
+          <div className="crypto-pay-card-heading">
+            <span className="crypto-pay-step">AKUN PEMBAYARAN</span>
+            <h2>Masuk ke XoPay</h2>
+          </div>
           <p className="crypto-pay-note">
-            Gunakan akun XoPay untuk membayar dari saldo IDR XoPay.
+            Hubungkan akun XoPay untuk membayar tagihan menggunakan saldo IDR.
           </p>
           <label htmlFor="xopay-username">Username XoPay</label>
           <input
@@ -399,39 +424,69 @@ export function CryptoPaymentPage() {
               setPassword(event.target.value.replace(/\D/g, '').slice(0, 8))
             }
           />
-          <button type="submit" disabled={busy}>
+          <button
+            type="submit"
+            className="crypto-pay-primary"
+            disabled={busy}
+          >
             {busy ? 'Memproses...' : 'Masuk'}
           </button>
         </form>
       ) : receipt ? (
         <div className="crypto-pay-card crypto-pay-result">
-          <h2>Pembayaran Berhasil</h2>
-          <p className="crypto-pay-success">
-            Pembayaran telah diproses oleh XoPay.
-          </p>
-          <dl>
-            <div>
-              <dt>Nominal</dt>
-              <dd>{formatIdr(receipt.transaction.amount)}</dd>
+          <div className="crypto-pay-result-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <path
+                d="m6 12.5 4 4L18.5 8"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
+          <div className="crypto-pay-result-heading">
+            <span className="crypto-pay-step">TRANSAKSI SELESAI</span>
+            <h2>Pembayaran berhasil</h2>
+            <p className="crypto-pay-success">
+              Pembayaran telah diproses dengan aman melalui XoPay.
+            </p>
+          </div>
+          <div className="crypto-pay-receipt">
+            <div className="crypto-pay-receipt-amount">
+              <span>Total dibayar</span>
+              <strong>{formatIdr(receipt.transaction.amount)}</strong>
             </div>
-            <div>
-              <dt>Kepada</dt>
-              <dd>
-                {receipt.payee.displayName} (@{receipt.payee.username})
-              </dd>
-            </div>
-            <div>
-              <dt>ID transaksi</dt>
-              <dd>{receipt.transaction.id}</dd>
-            </div>
-          </dl>
-          <button type="button" onClick={resetPayment}>
-            Kembali ke Scan &amp; Bayar
+            <dl>
+              <div>
+                <dt>Penerima</dt>
+                <dd>
+                  {receipt.payee.displayName} (@{receipt.payee.username})
+                </dd>
+              </div>
+              <div>
+                <dt>ID transaksi</dt>
+                <dd>{receipt.transaction.id}</dd>
+              </div>
+            </dl>
+          </div>
+          <button
+            type="button"
+            className="crypto-pay-primary"
+            onClick={resetPayment}
+          >
+            Scan pembayaran berikutnya
           </button>
         </div>
       ) : resolution ? (
-        <form className="crypto-pay-card" onSubmit={handlePay}>
-          <h2>Konfirmasi Pembayaran</h2>
+        <form
+          className="crypto-pay-card crypto-pay-confirmation"
+          onSubmit={handlePay}
+        >
+          <div className="crypto-pay-card-heading">
+            <span className="crypto-pay-step">KONFIRMASI</span>
+            <h2>Periksa pembayaran</h2>
+          </div>
           <dl>
             <div>
               <dt>Dari</dt>
@@ -480,7 +535,11 @@ export function CryptoPaymentPage() {
           <p className="crypto-pay-note">
             PIN dikirim langsung ke API XoPay untuk memproses pembayaran.
           </p>
-          <button type="submit" disabled={busy}>
+          <button
+            type="submit"
+            className="crypto-pay-primary"
+            disabled={busy}
+          >
             {busy ? 'Memproses...' : 'Bayar Sekarang'}
           </button>
           <button
@@ -493,14 +552,15 @@ export function CryptoPaymentPage() {
           </button>
         </form>
       ) : cameraOpen ? (
-        <div className="crypto-pay-card">
+        <div className="crypto-pay-card crypto-pay-scan-card">
           <XopayQrScanner
             enabled={!busy}
             onDetected={(scannedQr) => void handleQrDetected(scannedQr)}
             onError={handleScanError}
           />
           <p className="crypto-pay-note">
-            Arahkan kamera belakang ke QR merchant XoPay.
+            Posisikan QR di dalam bingkai. Pemindaian dilakukan langsung oleh
+            kamera perangkat.
           </p>
           <button
             type="button"
@@ -513,17 +573,57 @@ export function CryptoPaymentPage() {
         </div>
       ) : (
         <div className="crypto-pay-card crypto-pay-home">
-          <p>Saldo XoPay</p>
-          <strong>{formatIdr(wallet.balance)}</strong>
+          <div className="crypto-pay-balance-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <path
+                d="M4 7.5A2.5 2.5 0 0 1 6.5 5H20v14H6.5A2.5 2.5 0 0 1 4 16.5v-9Z"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M4 8h13M16 12h4"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+              />
+              <circle cx="16" cy="12" r="0.8" fill="currentColor" />
+            </svg>
+          </div>
+          <p className="crypto-pay-home-label">Saldo XoPay</p>
+          <strong className="crypto-pay-home-balance">
+            {formatIdr(wallet.balance)}
+          </strong>
+          <p className="crypto-pay-note">
+            Pindai QR tagihan XoPay untuk melanjutkan pembayaran.
+          </p>
           <button
             type="button"
+            className="crypto-pay-primary"
             onClick={() => {
               setError('');
               setCameraOpen(true);
             }}
           >
-            Scan &amp; Bayar
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M4 8V5a1 1 0 0 1 1-1h3m8 0h3a1 1 0 0 1 1 1v3m0 8v3a1 1 0 0 1-1 1h-3m-8 0H5a1 1 0 0 1-1-1v-3"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+              />
+              <path
+                d="M8 8h3v3H8zm5 5h3v3h-3zm0-5h1m-6 8H8"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span>Scan &amp; Bayar</span>
           </button>
+          <span className="crypto-pay-home-hint">
+            Hanya QR tagihan XoPay yang didukung
+          </span>
         </div>
       )}
     </section>
