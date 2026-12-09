@@ -54,6 +54,7 @@ function XopayQrScanner({
 
     let disposed = false;
     let detected = false;
+    let stream: MediaStream | null = null;
     let controls: IScannerControls | null = null;
     const reader = new BrowserQRCodeReader();
 
@@ -72,7 +73,7 @@ function XopayQrScanner({
       }
 
       try {
-        controls = await reader.decodeFromConstraints(
+        stream = await navigator.mediaDevices.getUserMedia(
           {
             audio: false,
             video: {
@@ -80,7 +81,16 @@ function XopayQrScanner({
               width: { ideal: 1280 },
               height: { ideal: 720 }
             }
-          },
+          }
+        );
+
+        if (disposed) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+
+        video.srcObject = stream;
+        controls = await reader.decodeFromVideoElement(
           video,
           (result) => {
             const qr = result?.getText().trim();
@@ -118,11 +128,10 @@ function XopayQrScanner({
       controls?.stop();
       controlsRef.current?.stop();
       controlsRef.current = null;
-      const stream = videoRef.current?.srcObject;
-      if (stream instanceof MediaStream) {
+      if (stream) {
         stream.getTracks().forEach((track) => track.stop());
       }
-      if (videoRef.current) {
+      if (videoRef.current?.srcObject === stream) {
         videoRef.current.srcObject = null;
       }
     };
