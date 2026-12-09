@@ -275,9 +275,6 @@ export function ConversionSellForm({
           setConfig(loadedConfig);
           setBalances(loadedBalances);
           setPendingSell(savedSell);
-          if (savedSell) {
-            setAmount(savedSell.amount);
-          }
         }
       } catch (loadError: unknown) {
         if (!cancelled) {
@@ -612,6 +609,12 @@ export function ConversionSellForm({
                   : formatUsdc(balanceAtomic, config.token.decimals)
                 : '—'}
             </p>
+            {pendingSell ? (
+              <p className="crypto-pay-note" role="status">
+                Transaksi jual {pendingSell.amount} USDC masih diproses.
+                Nominal baru bisa dimasukkan setelah status transaksi selesai.
+              </p>
+            ) : null}
             <label htmlFor="cryptopay-sell-amount">Jumlah USDC</label>
             <input
               id="cryptopay-sell-amount"
@@ -683,9 +686,11 @@ export function ConversionSellForm({
         type="button"
         className="crypto-pay-secondary"
         onClick={onBack}
-        disabled={processing}
+        disabled={processing && !pendingSell}
       >
-        Kembali
+        {processing && pendingSell
+          ? 'Kembali (transaksi tetap berjalan)'
+          : 'Kembali'}
       </button>
     </div>
   );

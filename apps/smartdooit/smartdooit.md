@@ -135,27 +135,32 @@ Sebelum menjalankan versi API yang menyimpan asal transaksi, terapkan migration 
 
 Deployment Worker dilakukan manual dari root repository, bukan otomatis saat push. File `apps/smartdooit/api/.env` harus berisi `Cloudflare_Account_ID`, `Cloudflare_Account_API_Token`, `SMARTDOOIT_INTERNAL_API_KEY`, dan `SMARTDOOIT_SESSION_ENCRYPTION_KEY`. File tersebut diabaikan Git; jangan commit atau membagikan nilainya.
 
-Gunakan PowerShell untuk memuat kredensial lokal, deploy source, lalu mengirim hanya secret runtime yang diperlukan:
+Jalankan dari Git Bash di root repository. Script ini memuat kredensial lokal tanpa mencetak nilainya, memperbarui secret Worker, lalu deploy source:
 
-```powershell
-$values = @{}
-Get-Content 'apps\smartdooit\api\.env' | ForEach-Object {
-  if ($_ -match '^\s*([^#=]+)\s*=\s*(.*)$') {
-    $values[$matches[1].Trim()] = $matches[2].Trim()
-  }
-}
-$env:CLOUDFLARE_ACCOUNT_ID = $values['Cloudflare_Account_ID']
-$env:CLOUDFLARE_API_TOKEN = $values['Cloudflare_Account_API_Token']
+```bash
+set -euo pipefail
+cd /d/project-vscode/TEST-ONLY/INDORAX
 
-npm exec --yes --package=wrangler@4 -- wrangler deploy `
+source <(sed 's/\r$//' apps/smartdooit/api/.env)
+: "${Cloudflare_Account_ID:?Missing Cloudflare_Account_ID in apps/smartdooit/api/.env}"
+: "${Cloudflare_Account_API_Token:?Missing Cloudflare_Account_API_Token in apps/smartdooit/api/.env}"
+: "${SMARTDOOIT_INTERNAL_API_KEY:?Missing SMARTDOOIT_INTERNAL_API_KEY in apps/smartdooit/api/.env}"
+: "${SMARTDOOIT_SESSION_ENCRYPTION_KEY:?Missing SMARTDOOIT_SESSION_ENCRYPTION_KEY in apps/smartdooit/api/.env}"
+
+export CLOUDFLARE_ACCOUNT_ID="$Cloudflare_Account_ID"
+export CLOUDFLARE_API_TOKEN="$Cloudflare_Account_API_Token"
+
+printf '%s' "$SMARTDOOIT_INTERNAL_API_KEY" |
+  npm exec --yes --package=wrangler@4 -- wrangler secret put SMARTDOOIT_INTERNAL_API_KEY \
+    --config apps/smartdooit/api/wrangler.jsonc
+printf '%s' "$SMARTDOOIT_SESSION_ENCRYPTION_KEY" |
+  npm exec --yes --package=wrangler@4 -- wrangler secret put SMARTDOOIT_SESSION_ENCRYPTION_KEY \
+    --config apps/smartdooit/api/wrangler.jsonc
+
+npm exec --yes --package=wrangler@4 -- wrangler deploy \
   --config apps/smartdooit/api/wrangler.jsonc
 
-$secrets = @{
-  SMARTDOOIT_INTERNAL_API_KEY = $values['SMARTDOOIT_INTERNAL_API_KEY']
-  SMARTDOOIT_SESSION_ENCRYPTION_KEY = $values['SMARTDOOIT_SESSION_ENCRYPTION_KEY']
-} | ConvertTo-Json -Compress
-$secrets | npm exec --yes --package=wrangler@4 -- wrangler secret bulk `
-  --config apps/smartdooit/api/wrangler.jsonc
+curl -fsS https://smartdooit.maulanataheer.workers.dev/api/health
 ```
 
 Setelah deploy, periksa `https://smartdooit.maulanataheer.workers.dev/api/health`; respons yang diharapkan adalah HTTP 200 dengan status `ok`.
