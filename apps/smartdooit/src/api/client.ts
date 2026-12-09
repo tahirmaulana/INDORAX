@@ -16,12 +16,15 @@ export interface CryptoPayConversionRecord {
   idrAmount: string | null;
   usdcAmountAtomic: string | null;
   rateSnapshot: string;
+  rateSnapshotAt: string | null;
   taxAmountIdr: string;
   taxRateBps: number;
   taxType: string | null;
   status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
   sourceTransactionHash: string | null;
   payoutTransactionHash: string | null;
+  expectedUsdcAmountAtomic: string | null;
+  sellIntentExpiresAt: string | null;
   failureReason: string | null;
   createdAt: string;
   updatedAt: string;
@@ -306,6 +309,15 @@ export const cryptoPayApi = {
     return result.conversion;
   },
 
+  async getPendingConversions(
+    dynamicAccessToken: string
+  ): Promise<CryptoPayConversionRecord[]> {
+    const result = await request<{
+      conversions: CryptoPayConversionRecord[];
+    }>('/conversions/pending', {}, dynamicAccessToken, true);
+    return result.conversions;
+  },
+
   async buyUsdc(
     dynamicAccessToken: string,
     idrAmount: string,
@@ -341,6 +353,51 @@ export const cryptoPayApi = {
       {
         method: 'POST',
         body: JSON.stringify({ transactionHash, rateSnapshot, snapshotAt })
+      },
+      dynamicAccessToken,
+      true
+    );
+    return result.conversion;
+  },
+
+  async createSellIntent(
+    dynamicAccessToken: string,
+    expectedUsdcAmountAtomic: string,
+    rateSnapshot: number,
+    snapshotAt: string,
+    idempotencyKey: string
+  ): Promise<CryptoPayConversionRecord> {
+    const result = await request<{
+      conversion: CryptoPayConversionRecord;
+    }>(
+      '/conversions/sell/intents',
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({
+          expectedUsdcAmountAtomic,
+          rateSnapshot,
+          snapshotAt
+        })
+      },
+      dynamicAccessToken,
+      true
+    );
+    return result.conversion;
+  },
+
+  async submitSellIntentTransaction(
+    dynamicAccessToken: string,
+    conversionId: string,
+    transactionHash: string
+  ): Promise<CryptoPayConversionRecord> {
+    const result = await request<{
+      conversion: CryptoPayConversionRecord;
+    }>(
+      `/conversions/${encodeURIComponent(conversionId)}/sell-transaction`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ transactionHash })
       },
       dynamicAccessToken,
       true

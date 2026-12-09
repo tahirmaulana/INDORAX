@@ -125,6 +125,24 @@ async function refreshRates(): Promise<void> {
       fetchSnapshot('ETHIDR')
     ]);
 
+    const { database } = await import('../database/client.js');
+    await database.query(
+      `
+        INSERT INTO usdc_rate_snapshots (
+          snapshot_at, rate, source_open_time
+        )
+        VALUES ($1, $2, $3)
+        ON CONFLICT (snapshot_at, rate) DO NOTHING
+      `,
+      [usdc.snapshotAt, usdc.rate, usdc.sourceOpenTime]
+    );
+    await database.query(
+      `
+        DELETE FROM usdc_rate_snapshots
+        WHERE published_at < NOW() - INTERVAL '7 days'
+      `
+    );
+
     currentSnapshots.set('USDCIDR', usdc);
     currentSnapshots.set('ETHIDR', eth);
 
@@ -175,10 +193,10 @@ export function getMarketRates(): {
   return { usdc, eth };
 }
 
-export function requirePublishedUsdcSnapshot(
+export async function requirePublishedUsdcSnapshot(
   rawRate: unknown,
   rawSnapshotAt: unknown
-): RateSnapshot {
+): Promise<RateSnapshot> {
   if (
     typeof rawRate !== 'number' ||
     !Number.isSafeInteger(rawRate) ||
@@ -190,15 +208,49 @@ export function requirePublishedUsdcSnapshot(
     );
   }
 
-  const snapshot = publishedUsdcSnapshots.get(
+  const cachedSnapshot = publishedUsdcSnapshots.get(
     `${rawSnapshotAt}:${rawRate}`
   );
+  if (cachedSnapshot) {
+    return cachedSnapshot;
+  }
 
-  if (!snapshot) {
+  const { database } = await import('../database/client.js');
+  const result = await database.query<{
+    snapshot_at: string;
+    rate: string;
+    source_open_time: string;
+  }>(
+    `
+      SELECT snapshot_at, rate, source_open_time
+      FROM usdc_rate_snapshots
+      WHERE snapshot_at = $1 AND rate = $2
+      LIMIT 1
+    `,
+    [rawSnapshotAt, rawRate]
+  );
+  const row = result.rows[0];
+  if (!row) {
     throw new Error(
-      'The USDC rate snapshot was not published by this API runtime'
+      'The USDC rate snapshot was not published by the API'
     );
   }
 
-  return snapshot;
+  const storedRate = Number(row.rate);
+  const sourceOpenTime = Number(row.source_open_time);
+  if (
+    !Number.isSafeInteger(storedRate) ||
+    storedRate <= 0 ||
+    !Number.isSafeInteger(sourceOpenTime) ||
+    sourceOpenTime <= 0
+  ) {
+    throw new Error('The published USDC rate snapshot is invalid');
+  }
+
+  return {
+    symbol: 'USDCIDR',
+    rate: storedRate,
+    snapshotAt: row.snapshot_at,
+    sourceOpenTime
+  };
 }

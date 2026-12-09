@@ -17,10 +17,16 @@ import { handleDynamicWebhook } from './webhooks/dynamic.js';
 import {
   beginBuy,
   beginSell,
+  createSellIntent,
   ConversionError,
   getConversionStatus,
   getPublicConversionConfig,
-  listConversions
+  listConversions,
+  listPendingConversions,
+  processPendingSellIntents,
+  startSellIntentProcessor,
+  stopSellIntentProcessor,
+  submitSellIntentTransaction
 } from './conversions/service.js';
 import {
   getMarketRates,
@@ -297,6 +303,94 @@ app.post('/api/auth/synchronize', async (context) => {
   }
 });
 
+app.post('/api/conversions/sell/intents', async (context) => {
+  let identity;
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json({ error: 'Authentication required' }, 401);
+  }
+
+  const origin = resolveTransactionOrigin(context.req.raw.headers);
+  if (!origin) {
+    return context.json({ error: 'Invalid transaction origin.' }, 403);
+  }
+
+  try {
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!isRequestBody(body)) {
+      return context.json({ error: 'Invalid JSON body' }, 400);
+    }
+
+    const conversion = await createSellIntent(
+      identity.dynamicUserId,
+      body.expectedUsdcAmountAtomic,
+      body.rateSnapshot,
+      body.snapshotAt,
+      context.req.header('Idempotency-Key'),
+      origin
+    );
+    return context.json({ conversion }, 201);
+  } catch (error) {
+    if (error instanceof ConversionError) {
+      return context.json({ error: error.message }, error.statusCode);
+    }
+    console.error('[indoraxx-api] sell intent creation failed', error);
+    return context.json(
+      { error: 'Sell intent could not be created' },
+      500
+    );
+  }
+});
+
+app.post(
+  '/api/conversions/:conversionId/sell-transaction',
+  async (context) => {
+    let identity;
+    try {
+      identity = await verifyDynamicAccessToken(
+        context.req.header('Authorization')
+      );
+    } catch {
+      return context.json({ error: 'Authentication required' }, 401);
+    }
+
+    const origin = resolveTransactionOrigin(context.req.raw.headers);
+    if (!origin) {
+      return context.json({ error: 'Invalid transaction origin.' }, 403);
+    }
+
+    try {
+      const body: unknown = await context.req.json().catch(() => null);
+      if (!isRequestBody(body)) {
+        return context.json({ error: 'Invalid JSON body' }, 400);
+      }
+
+      const conversion = await submitSellIntentTransaction(
+        identity.dynamicUserId,
+        context.req.param('conversionId'),
+        body.transactionHash,
+        origin
+      );
+      return context.json(
+        { conversion },
+        conversion.status === 'PENDING' ? 202 : 200
+      );
+    } catch (error) {
+      if (error instanceof ConversionError) {
+        return context.json({ error: error.message }, error.statusCode);
+      }
+      console.error('[indoraxx-api] sell transaction binding failed', error);
+      return context.json(
+        { error: 'Sell transaction could not be linked' },
+        500
+      );
+    }
+  }
+);
+
 app.post('/api/conversions/sell', async (context) => {
   let identity;
 
@@ -447,6 +541,39 @@ app.get('/api/conversions', async (context) => {
   }
 });
 
+app.get('/api/conversions/pending', async (context) => {
+  let identity;
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json({ error: 'Authentication required' }, 401);
+  }
+
+  const origin = resolveTransactionOrigin(context.req.raw.headers);
+  if (!origin) {
+    return context.json({ error: 'Invalid transaction origin.' }, 403);
+  }
+
+  try {
+    const conversions = await listPendingConversions(
+      identity.dynamicUserId,
+      origin
+    );
+    return context.json({ conversions });
+  } catch (error) {
+    if (error instanceof ConversionError) {
+      return context.json({ error: error.message }, error.statusCode);
+    }
+    console.error('[indoraxx-api] pending conversions failed', error);
+    return context.json(
+      { error: 'Pending conversions could not be read' },
+      500
+    );
+  }
+});
+
 app.get('/api/conversions/:conversionId', async (context) => {
   let identity;
 
@@ -461,10 +588,16 @@ app.get('/api/conversions/:conversionId', async (context) => {
     );
   }
 
+  const origin = resolveTransactionOrigin(context.req.raw.headers);
+  if (!origin) {
+    return context.json({ error: 'Invalid transaction origin.' }, 403);
+  }
+
   try {
     const conversion = await getConversionStatus(
       identity.dynamicUserId,
-      context.req.param('conversionId')
+      context.req.param('conversionId'),
+      origin
     );
 
     return context.json(
@@ -899,6 +1032,10 @@ app.onError((error, context) => {
 const port = Number(process.env.PORT ?? 4000);
 
 await startMarketRates();
+startSellIntentProcessor();
+void processPendingSellIntents().catch((error: unknown) => {
+  console.error('[indoraxx-api] initial sell intent recovery failed', error);
+});
 startDepositProcessor();
 startWithdrawalProcessor();
 
@@ -920,6 +1057,7 @@ async function shutdown(
   );
 
   stopMarketRates();
+  stopSellIntentProcessor();
   stopDepositProcessor();
   stopWithdrawalProcessor();
   await database.end();

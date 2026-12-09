@@ -34,6 +34,11 @@ CREATE TABLE public."conversions" (
   "source_tx_hash" text,
   "payout_tx_hash" text,
   "idempotency_key" text NOT NULL,
+  "expected_usdc_amount_atomic" numeric(78, 0),
+  "sell_intent_expires_at" timestamp with time zone,
+  "sell_intent_snapshot_at" text,
+  "sell_intent_created_block" bigint,
+  "sell_intent_scanned_block" bigint,
   "failure_reason" text,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
   "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -50,9 +55,41 @@ CREATE TABLE public."conversions" (
   CONSTRAINT "conversions_status_check" CHECK (status = ANY (ARRAY['PENDING'::text, 'PROCESSING'::text, 'COMPLETED'::text, 'FAILED'::text])),
   CONSTRAINT "conversions_source_tx_hash_format" CHECK (source_tx_hash IS NULL OR source_tx_hash ~ '^0x[0-9a-fA-F]{64}$'::text),
   CONSTRAINT "conversions_payout_tx_hash_format" CHECK (payout_tx_hash IS NULL OR payout_tx_hash ~ '^0x[0-9a-fA-F]{64}$'::text),
-  CONSTRAINT "conversions_direction_hash_check" CHECK (direction = 'USDC_TO_IDR'::text AND source_tx_hash IS NOT NULL AND payout_tx_hash IS NULL OR direction = 'IDR_TO_USDC'::text AND source_tx_hash IS NULL),
+  CONSTRAINT "conversions_expected_usdc_amount_check" CHECK (expected_usdc_amount_atomic IS NULL OR expected_usdc_amount_atomic > 0),
+  CONSTRAINT "conversions_direction_hash_check" CHECK (
+    direction = 'USDC_TO_IDR'::text
+    AND payout_tx_hash IS NULL
+    AND (
+      source_tx_hash IS NOT NULL
+      OR (
+        source_tx_hash IS NULL
+        AND expected_usdc_amount_atomic IS NOT NULL
+        AND sell_intent_expires_at IS NOT NULL
+        AND sell_intent_snapshot_at IS NOT NULL
+        AND sell_intent_created_block IS NOT NULL
+        AND sell_intent_scanned_block IS NOT NULL
+      )
+    )
+    OR direction = 'IDR_TO_USDC'::text
+    AND source_tx_hash IS NULL
+    AND expected_usdc_amount_atomic IS NULL
+    AND sell_intent_expires_at IS NULL
+    AND sell_intent_snapshot_at IS NULL
+    AND sell_intent_created_block IS NULL
+    AND sell_intent_scanned_block IS NULL
+  ),
   CONSTRAINT "conversions_completed_at_check" CHECK (status = 'COMPLETED'::text AND completed_at IS NOT NULL OR status <> 'COMPLETED'::text AND completed_at IS NULL),
   CONSTRAINT "conversions_completed_amounts_check" CHECK (status <> 'COMPLETED'::text OR idr_amount IS NOT NULL AND usdc_amount_atomic IS NOT NULL)
+);
+
+CREATE TABLE public."usdc_rate_snapshots" (
+  "snapshot_at" text NOT NULL,
+  "rate" bigint NOT NULL,
+  "source_open_time" bigint NOT NULL,
+  "published_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "usdc_rate_snapshots_pkey" PRIMARY KEY (snapshot_at, rate),
+  CONSTRAINT "usdc_rate_snapshots_rate_check" CHECK (rate > 0),
+  CONSTRAINT "usdc_rate_snapshots_source_open_time_check" CHECK (source_open_time > 0)
 );
 
 CREATE TABLE public."idr_withdrawals" (
@@ -206,6 +243,8 @@ CREATE INDEX conversions_account_created_at_idx ON public.conversions USING btre
 CREATE UNIQUE INDEX conversions_payout_tx_hash_unique ON public.conversions USING btree (lower(payout_tx_hash)) WHERE (payout_tx_hash IS NOT NULL);
 CREATE UNIQUE INDEX conversions_source_tx_hash_unique ON public.conversions USING btree (lower(source_tx_hash)) WHERE (source_tx_hash IS NOT NULL);
 CREATE INDEX conversions_status_created_at_idx ON public.conversions USING btree (status, created_at) WHERE (status = ANY (ARRAY['PENDING'::text, 'PROCESSING'::text]));
+CREATE INDEX conversions_unlinked_sell_intents_idx ON public.conversions USING btree (created_at) WHERE (direction = 'USDC_TO_IDR'::text AND source_tx_hash IS NULL AND status = ANY (ARRAY['PENDING'::text, 'FAILED'::text]) AND sell_intent_expires_at IS NOT NULL);
+CREATE INDEX usdc_rate_snapshots_published_at_idx ON public.usdc_rate_snapshots USING btree (published_at);
 CREATE INDEX dynamic_webhook_events_name_created_idx ON public.dynamic_webhook_events USING btree (event_name, created_at DESC);
 CREATE INDEX idr_ledger_wallet_created_idx ON public.idr_ledger_entries USING btree (wallet_id, created_at DESC);
 CREATE INDEX idr_ledger_withdrawal_idx ON public.idr_ledger_entries USING btree (withdrawal_id, created_at DESC) WHERE (withdrawal_id IS NOT NULL);

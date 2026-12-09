@@ -227,6 +227,44 @@ export async function submitSellConversion(
   return body.conversion;
 }
 
+export async function createSellIntent(
+  expectedUsdcAmountAtomic: string,
+  rateSnapshot: number,
+  snapshotAt: string,
+  idempotencyKey: string
+): Promise<ConversionRecord> {
+  const body = await authenticatedRequest<{
+    conversion: ConversionRecord;
+  }>('/api/conversions/sell/intents', {
+    method: 'POST',
+    headers: {
+      'Idempotency-Key': idempotencyKey
+    },
+    body: JSON.stringify({
+      expectedUsdcAmountAtomic,
+      rateSnapshot,
+      snapshotAt
+    })
+  });
+  return body.conversion;
+}
+
+export async function submitSellIntentTransaction(
+  conversionId: string,
+  transactionHash: string
+): Promise<ConversionRecord> {
+  const body = await authenticatedRequest<{
+    conversion: ConversionRecord;
+  }>(
+    `/api/conversions/${encodeURIComponent(conversionId)}/sell-transaction`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ transactionHash })
+    }
+  );
+  return body.conversion;
+}
+
 export async function submitBuyConversion(
   idrAmount: string,
   idempotencyKey: string,
@@ -258,6 +296,15 @@ export async function fetchConversionStatus(
   }>(`/api/conversions/${encodeURIComponent(conversionId)}`);
 
   return body.conversion;
+}
+
+export async function fetchPendingConversions(): Promise<
+  ConversionRecord[]
+> {
+  const body = await authenticatedRequest<{
+    conversions: ConversionRecord[];
+  }>('/api/conversions/pending');
+  return body.conversions;
 }
 
 export async function fetchConversionHistory(

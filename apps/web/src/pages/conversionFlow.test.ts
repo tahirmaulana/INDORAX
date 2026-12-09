@@ -4,7 +4,7 @@ import type {
   ConversionRecord
 } from '../auth/api';
 import {
-  parsePendingConversionOperation,
+  toPendingConversionOperation,
   pollConversionUntilTerminal
 } from './conversionFlow.js';
 
@@ -19,12 +19,15 @@ function conversion(
     idrAmount: '18000',
     usdcAmountAtomic: '1000000',
     rateSnapshot: '18685',
+    rateSnapshotAt: '2026-12-03T00:00:00.000Z',
     taxAmountIdr: '0',
     taxRateBps: 0,
     taxType: null,
     status,
     sourceTransactionHash: null,
     payoutTransactionHash: null,
+    expectedUsdcAmountAtomic: null,
+    sellIntentExpiresAt: null,
     failureReason: null,
     createdAt:
       '2026-12-03T00:00:00.000Z',
@@ -37,45 +40,28 @@ function conversion(
   };
 }
 
-test(
-  'parses pending operations and rejects invalid retry data',
-  () => {
-    assert.deepEqual(
-      parsePendingConversionOperation(
-        JSON.stringify({
-          direction: 'BUY',
-          amount: '18000',
-          rateSnapshot: 18685,
-          snapshotAt:
-            '2026-12-05T04:00:00.000Z',
-          idempotencyKey: 'buy:key-1'
-        })
-      ),
-      {
-        direction: 'BUY',
-        amount: '18000',
-        rateSnapshot: 18685,
-        snapshotAt:
-          '2026-12-05T04:00:00.000Z',
-        idempotencyKey: 'buy:key-1'
-      }
-    );
+test('maps backend pending sell intents into the native recovery state', () => {
+  const pendingSell = {
+    ...conversion('PENDING'),
+    direction: 'USDC_TO_IDR' as const,
+    idrAmount: null,
+    usdcAmountAtomic: null,
+    expectedUsdcAmountAtomic: '1250000',
+    sellIntentExpiresAt: '2026-12-03T00:30:00.000Z',
+    sourceTransactionHash: '0x' + '1'.repeat(64)
+  };
 
-    assert.equal(
-      parsePendingConversionOperation(
-        JSON.stringify({
-          direction: 'SELL',
-          amount: '1.5',
-          rateSnapshot: 18685,
-          snapshotAt:
-            '2026-12-05T04:00:00.000Z',
-          transactionHash: 'invalid'
-        })
-      ),
-      null
-    );
-  }
-);
+  assert.deepEqual(toPendingConversionOperation(pendingSell, 6), {
+    direction: 'SELL',
+    amount: '1.25',
+    rateSnapshot: 18685,
+    snapshotAt: '2026-12-03T00:00:00.000Z',
+    conversionId: pendingSell.id,
+    transactionHash: pendingSell.sourceTransactionHash,
+    expectedUsdcAmountAtomic: '1250000',
+    sellIntentExpiresAt: '2026-12-03T00:30:00.000Z'
+  });
+});
 
 test(
   'polls a processing conversion until it reaches a terminal state',

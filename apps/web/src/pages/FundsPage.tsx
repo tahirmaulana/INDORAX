@@ -9,9 +9,11 @@ import {
 import {
   fetchApiConfig,
   fetchConversionStatus,
+  fetchPendingConversions,
   fetchOnchainBalances,
+  createSellIntent,
   submitBuyConversion,
-  submitSellConversion,
+  submitSellIntentTransaction,
   synchronizeAuthenticatedAccount,
   type ApiConfig,
   type ConversionRecord,
@@ -19,8 +21,8 @@ import {
   type SynchronizedProfile
 } from '../auth/api';
 import {
-  parsePendingConversionOperation,
   pollConversionUntilTerminal,
+  toPendingConversionOperation,
   type PendingConversionOperation
 } from './conversionFlow';
 import {
@@ -197,9 +199,6 @@ export function FundsPage() {
   const [buyNotice, setBuyNotice] = useState('');
   const [sellNotice, setSellNotice] = useState('');
 
-  const pendingStorageKey = `indorax:pending-conversion:v1:${
-    walletAddress?.toLowerCase() ?? 'guest'
-  }`;
   const [apiConfig, setApiConfig] = useState<ApiConfig | null>(null);
   const [profile, setProfile] = useState<SynchronizedProfile | null>(null);
   const [onchain, setOnchain] = useState<OnchainBalances | null>(null);
@@ -209,6 +208,7 @@ export function FundsPage() {
   const [globalError, setGlobalError] = useState('');
   const [pendingOperation, setPendingOperation] =
     useState<PendingConversionOperation | null>(null);
+  const [recoveryReady, setRecoveryReady] = useState(false);
   const [recentConversions, setRecentConversions] =
     useState<ConversionRecord[]>([]);
   const [transactionModal, setTransactionModal] =
@@ -241,39 +241,10 @@ export function FundsPage() {
 
   useEffect(() => {
     let cancelled = false;
-    let pending: PendingConversionOperation | null = null;
-    let loadError = '';
     setProcessingDirection(null);
-
-    try {
-      const saved = window.localStorage.getItem(pendingStorageKey);
-
-      if (saved !== null) {
-        pending = parsePendingConversionOperation(saved);
-
-        if (pending) {
-          if (pending.direction === 'BUY') {
-            setBuyAmount(pending.amount);
-            setBuyStep(2);
-          } else {
-            setSellAmount(pending.amount);
-            setSellStep(2);
-          }
-        } else {
-          window.localStorage.removeItem(pendingStorageKey);
-          loadError =
-            'Saved conversion state was invalid and has been cleared.';
-        }
-      }
-    } catch (error: unknown) {
-      loadError =
-        error instanceof Error
-          ? error.message
-          : 'Unable to load the pending conversion state.';
-    }
-
-    setPendingOperation(pending);
-    setGlobalError(loadError);
+    setPendingOperation(null);
+    setRecoveryReady(false);
+    setGlobalError('');
 
     if (!isAuthenticated || !walletAddress) {
       loadedWalletRef.current = null;
@@ -318,17 +289,36 @@ export function FundsPage() {
         setProfile(synchronizedProfile);
 
         try {
-          const balances = await fetchOnchainBalances();
+          const [balances, pendingConversions] = await Promise.all([
+            fetchOnchainBalances(),
+            fetchPendingConversions()
+          ]);
 
           if (!cancelled) {
             setOnchain(balances);
+            const activeConversion = pendingConversions[0];
+            const operation = activeConversion
+              ? toPendingConversionOperation(
+                  activeConversion,
+                  INDORAXX_CONFIG.token.decimals
+                )
+              : null;
+            setPendingOperation(operation);
+            setRecoveryReady(true);
+            if (operation?.direction === 'BUY') {
+              setBuyAmount(operation.amount);
+              setBuyStep(2);
+            } else if (operation?.direction === 'SELL') {
+              setSellAmount(operation.amount);
+              setSellStep(2);
+            }
           }
         } catch (error: unknown) {
           if (!cancelled) {
             setGlobalError(
               error instanceof Error
                 ? error.message
-                : 'Unable to read the wallet USDC balance.'
+                : 'Unable to load wallet balances and pending conversions.'
             );
           }
         }
@@ -351,7 +341,7 @@ export function FundsPage() {
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, pendingStorageKey, walletAddress]);
+  }, [isAuthenticated, walletAddress]);
 
   useEffect(() => {
     if (!isAuthenticated || !walletAddress || processing) {
@@ -376,27 +366,6 @@ export function FundsPage() {
       window.clearInterval(interval);
     };
   }, [isAuthenticated, processing, walletAddress]);
-
-  function persistPendingOperation(
-    operation: PendingConversionOperation | null
-  ): boolean {
-    setPendingOperation(operation);
-
-    try {
-      if (operation) {
-        window.localStorage.setItem(
-          pendingStorageKey,
-          JSON.stringify(operation)
-        );
-      } else {
-        window.localStorage.removeItem(pendingStorageKey);
-      }
-
-      return true;
-    } catch {
-      return false;
-    }
-  }
 
   async function refreshBalances(): Promise<void> {
     if (!primaryWallet?.address) {
@@ -462,6 +431,7 @@ export function FundsPage() {
 
   const accountReady =
     Boolean(user && primaryWallet?.address && apiConfig && profile) &&
+    recoveryReady &&
     !loading;
 
   function handleContinueBuy(): void {
@@ -526,21 +496,13 @@ export function FundsPage() {
     setProcessingDirection(direction);
     setNotice('');
     setTransactionModal({ phase: 'loading' });
-    let recoveryWarning = '';
-
-    function savePendingOperation(
-      operation: PendingConversionOperation | null
-    ): void {
-      if (!persistPendingOperation(operation)) {
-        recoveryWarning =
-          ' Pending conversion recovery could not be saved in this browser.';
-      }
-    }
+    let operation =
+      pendingOperation?.direction === direction ? pendingOperation : null;
+    let sellTransferSubmitted = Boolean(
+      operation?.direction === 'SELL' && operation.transactionHash
+    );
 
     try {
-      let operation =
-        pendingOperation?.direction === direction ? pendingOperation : null;
-
       if (!operation) {
         if (parsedAmount === null) {
           throw new Error('Masukkan nominal konversi yang valid.');
@@ -572,7 +534,7 @@ export function FundsPage() {
             snapshotAt: apiConfig.conversion.snapshotAt,
             idempotencyKey: `buy:${window.crypto.randomUUID()}`
           };
-          savePendingOperation(operation);
+          setPendingOperation(operation);
         } else {
           const treasuryAddress =
             apiConfig.conversion.treasuryWalletAddress;
@@ -588,31 +550,24 @@ export function FundsPage() {
             throw new Error('Saldo USDC tersedia tidak mencukupi.');
           }
 
-          const transactionHash = await sendUsdc(
-            primaryWallet,
-            apiConfig.token.contractAddress,
-            treasuryAddress,
-            parsedAmount,
-            apiConfig.network.chainId
+          const sellIntent = await createSellIntent(
+            parsedAmount.toString(),
+            apiConfig.conversion.idrPerUsdc,
+            apiConfig.conversion.snapshotAt,
+            `native-sell:${window.crypto.randomUUID()}`
           );
-
-          if (
-            typeof transactionHash !== 'string' ||
-            !/^0x[0-9a-fA-F]{64}$/.test(transactionHash)
-          ) {
-            throw new Error(
-              'Wallet tidak mengembalikan hash transaksi USDC yang valid.'
-            );
-          }
-
           operation = {
             direction: 'SELL',
             amount: formatUsdcForWallet(parsedAmount, decimals),
             rateSnapshot: apiConfig.conversion.idrPerUsdc,
             snapshotAt: apiConfig.conversion.snapshotAt,
-            transactionHash
+            conversionId: sellIntent.id,
+            expectedUsdcAmountAtomic:
+              sellIntent.expectedUsdcAmountAtomic ?? parsedAmount.toString(),
+            sellIntentExpiresAt:
+              sellIntent.sellIntentExpiresAt ?? undefined
           };
-          savePendingOperation(operation);
+          setPendingOperation(operation);
         }
       }
 
@@ -621,9 +576,79 @@ export function FundsPage() {
       }
 
       let activeOperation: PendingConversionOperation = operation;
-      let conversion: ConversionRecord;
+      let conversion: ConversionRecord | null = null;
 
-      if (activeOperation.conversionId) {
+      if (activeOperation.direction === 'SELL') {
+        if (activeOperation.transactionHash) {
+          if (!activeOperation.conversionId) {
+            throw new Error('Pending sell kehilangan sell intent ID.');
+          }
+          conversion = await fetchConversionStatus(
+            activeOperation.conversionId
+          );
+        } else {
+          if (!activeOperation.conversionId) {
+            throw new Error('Pending sell kehilangan sell intent ID.');
+          }
+          if (
+            activeOperation.sellIntentExpiresAt &&
+            Date.now() >=
+              Date.parse(activeOperation.sellIntentExpiresAt)
+          ) {
+            throw new Error(
+              'Sell intent sudah kedaluwarsa. Periksa kembali status sebelum membuat transaksi baru.'
+            );
+          }
+          const expectedAmount = BigInt(
+            activeOperation.expectedUsdcAmountAtomic ??
+              parsedAmount?.toString() ??
+              '0'
+          );
+          const treasuryAddress =
+            apiConfig.conversion.treasuryWalletAddress;
+          if (!treasuryAddress || expectedAmount <= 0n) {
+            throw new Error('Data sell intent tidak lengkap.');
+          }
+
+          const currentBalances = await fetchOnchainBalances(true);
+          setOnchain(currentBalances);
+          if (
+            expectedAmount >
+            BigInt(currentBalances.usdcAtomic)
+          ) {
+            throw new Error('Saldo USDC tersedia tidak mencukupi.');
+          }
+
+          const transactionHash = await sendUsdc(
+            primaryWallet,
+            apiConfig.token.contractAddress,
+            treasuryAddress,
+            expectedAmount,
+            apiConfig.network.chainId
+          );
+          if (!/^0x[0-9a-fA-F]{64}$/.test(transactionHash)) {
+            throw new Error(
+              'Wallet tidak mengembalikan hash transaksi USDC yang valid.'
+            );
+          }
+
+          sellTransferSubmitted = true;
+          activeOperation = {
+            ...activeOperation,
+            transactionHash
+          };
+          operation = activeOperation;
+          setPendingOperation(activeOperation);
+          const intentId = activeOperation.conversionId;
+          if (!intentId) {
+            throw new Error('Pending sell kehilangan sell intent ID.');
+          }
+          conversion = await submitSellIntentTransaction(
+            intentId,
+            transactionHash
+          );
+        }
+      } else if (activeOperation.conversionId) {
         conversion = await fetchConversionStatus(
           activeOperation.conversionId
         );
@@ -638,23 +663,18 @@ export function FundsPage() {
           activeOperation.rateSnapshot,
           activeOperation.snapshotAt
         );
-      } else {
-        if (!activeOperation.transactionHash) {
-          throw new Error('Pending sell kehilangan transaction hash.');
-        }
+      }
 
-        conversion = await submitSellConversion(
-          activeOperation.transactionHash,
-          activeOperation.rateSnapshot,
-          activeOperation.snapshotAt
-        );
+      if (!conversion) {
+        throw new Error('Status konversi tidak dapat dimuat.');
       }
 
       activeOperation = {
         ...activeOperation,
         conversionId: conversion.id
       };
-      savePendingOperation(activeOperation);
+      operation = activeOperation;
+      setPendingOperation(activeOperation);
       addRecentConversion(conversion);
 
       const finalConversion = await pollConversionUntilTerminal(
@@ -665,7 +685,8 @@ export function FundsPage() {
             ...activeOperation,
             conversionId: updatedConversion.id
           };
-          savePendingOperation(activeOperation);
+          operation = activeOperation;
+          setPendingOperation(activeOperation);
           addRecentConversion(updatedConversion);
         }
       );
@@ -674,7 +695,7 @@ export function FundsPage() {
         finalConversion.status === 'COMPLETED' ||
         finalConversion.status === 'FAILED'
       ) {
-        const cleared = persistPendingOperation(null);
+        setPendingOperation(null);
         if (isBuy) {
           setBuyAmount('');
         } else {
@@ -694,15 +715,10 @@ export function FundsPage() {
             : { phase: 'failure', message: 'Transaksi gagal.' }
         );
 
-        if (!cleared) {
-          recoveryWarning =
-            ' State konversi lokal gagal dibersihkan.';
-        }
-
         setResult({
           success: isSuccess,
           title: isSuccess ? 'Transaksi Berhasil' : 'Transaksi Gagal',
-          detail: `${finalMessage}${recoveryWarning}`
+          detail: finalMessage
         });
         setStep(3);
 
@@ -719,7 +735,7 @@ export function FundsPage() {
         setResult({
           success: true,
           title: 'Transaksi Sedang Diproses',
-          detail: `Konversi ${finalConversion.id} masih berstatus ${finalConversion.status.toLowerCase()}. Periksa kembali sebentar lagi.${recoveryWarning}`
+          detail: `Konversi ${finalConversion.id} masih berstatus ${finalConversion.status.toLowerCase()}. Periksa kembali sebentar lagi.`
         });
         setStep(3);
       }
@@ -728,11 +744,15 @@ export function FundsPage() {
         error instanceof Error
           ? error.message
           : 'Konversi gagal dikirim.';
-      setNotice(`${errorMessage}${recoveryWarning}`);
+      setNotice(errorMessage);
       setResult({
         success: false,
-        title: 'Transaksi Gagal',
-        detail: `${errorMessage}${recoveryWarning}`
+        title: sellTransferSubmitted
+          ? 'USDC Terkirim, Konversi Sedang Dipulihkan'
+          : 'Transaksi Gagal',
+        detail: sellTransferSubmitted
+          ? `USDC sudah dikirim ke treasury. Backend akan mencoba merekonsiliasi intent ini; jangan kirim transaksi jual baru. ${errorMessage}`
+          : errorMessage
       });
       setStep(3);
       showTransactionResult({
@@ -1067,12 +1087,16 @@ export function FundsPage() {
                   type="button"
                   className="indodax-btn-primary"
                   onClick={() => {
-                    setBuyStep(1);
+                    setBuyStep(
+                      pendingOperation?.direction === 'BUY' ? 2 : 1
+                    );
                     setBuyResult(null);
                     setBuyNotice('');
                   }}
                 >
-                  Transaksi Baru
+                  {pendingOperation?.direction === 'BUY'
+                    ? 'Lanjutkan Pemulihan'
+                    : 'Transaksi Baru'}
                 </button>
               )}
             </div>
@@ -1311,7 +1335,11 @@ export function FundsPage() {
                   >
                     {processingDirection === 'SELL'
                       ? 'Memproses...'
-                      : 'Konfirmasi Jual'}
+                      : pendingOperation?.direction === 'SELL'
+                        ? pendingOperation.transactionHash
+                          ? 'Periksa Status Penjualan'
+                          : 'Lanjutkan Transfer USDC'
+                        : 'Konfirmasi Jual'}
                   </button>
                 </>
               )}
@@ -1321,12 +1349,16 @@ export function FundsPage() {
                   type="button"
                   className="indodax-btn-primary"
                   onClick={() => {
-                    setSellStep(1);
+                    setSellStep(
+                      pendingOperation?.direction === 'SELL' ? 2 : 1
+                    );
                     setSellResult(null);
                     setSellNotice('');
                   }}
                 >
-                  Transaksi Baru
+                  {pendingOperation?.direction === 'SELL'
+                    ? 'Lanjutkan Pemulihan'
+                    : 'Transaksi Baru'}
                 </button>
               )}
             </div>

@@ -46,6 +46,9 @@ const maxPostgresBigint = 9_223_372_036_854_775_807n;
 const usdcAddress = getAddress(
   INDORAXX_CONFIG.network.usdcContractAddress
 );
+const sellIntentLifetimeMs = 30 * 60 * 1000;
+const sellIntentRecoveryGraceMs = 24 * 60 * 60 * 1000;
+const maxSellIntentLogScanBlocks = 500n;
 
 type ConversionDirection =
   | 'IDR_TO_USDC'
@@ -95,6 +98,11 @@ interface ConversionRow {
   source_tx_hash: string | null;
   payout_tx_hash: string | null;
   idempotency_key: string;
+  expected_usdc_amount_atomic?: string | null;
+  sell_intent_expires_at?: Date | null;
+  sell_intent_snapshot_at?: string | null;
+  sell_intent_created_block?: string | null;
+  sell_intent_scanned_block?: string | null;
   failure_reason: string | null;
   created_at: Date;
   updated_at: Date;
@@ -103,6 +111,10 @@ interface ConversionRow {
 
 interface ConversionAccount {
   id: string;
+  embedded_wallet_address: string;
+}
+
+interface UnlinkedSellIntentRow extends ConversionRow {
   embedded_wallet_address: string;
 }
 
@@ -120,12 +132,15 @@ export interface ConversionResponse {
   idrAmount: string | null;
   usdcAmountAtomic: string | null;
   rateSnapshot: string;
+  rateSnapshotAt: string | null;
   taxAmountIdr: string;
   taxRateBps: number;
   taxType: string | null;
   status: ConversionStatus;
   sourceTransactionHash: string | null;
   payoutTransactionHash: string | null;
+  expectedUsdcAmountAtomic: string | null;
+  sellIntentExpiresAt: string | null;
   failureReason: string | null;
   createdAt: string;
   updatedAt: string;
@@ -271,6 +286,8 @@ function toResponse(row: ConversionRow): ConversionResponse {
     idrAmount: row.idr_amount,
     usdcAmountAtomic: row.usdc_amount_atomic,
     rateSnapshot: row.rate_snapshot,
+    rateSnapshotAt:
+      row.sell_intent_snapshot_at ?? null,
     taxAmountIdr: row.tax_amount_idr ?? '0',
     taxRateBps:
       row.tax_rate_bps !== undefined &&
@@ -282,6 +299,10 @@ function toResponse(row: ConversionRow): ConversionResponse {
     status: row.status,
     sourceTransactionHash: row.source_tx_hash,
     payoutTransactionHash: row.payout_tx_hash,
+    expectedUsdcAmountAtomic:
+      row.expected_usdc_amount_atomic ?? null,
+    sellIntentExpiresAt:
+      row.sell_intent_expires_at?.toISOString() ?? null,
     failureReason: row.failure_reason,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
@@ -681,10 +702,19 @@ async function reconcileSell(
     await getTreasuryAddress()
   );
 
-  if (transfers.length !== 1 || transfers[0] <= 0n) {
+  const expectedAmount =
+    conversion.expected_usdc_amount_atomic === null ||
+    conversion.expected_usdc_amount_atomic === undefined
+      ? null
+      : BigInt(conversion.expected_usdc_amount_atomic);
+  if (
+    transfers.length !== 1 ||
+    transfers[0] <= 0n ||
+    (expectedAmount !== null && transfers[0] !== expectedAmount)
+  ) {
     await markSellFailed(
       conversion.id,
-      'The transaction does not contain one valid USDC transfer to the treasury'
+      'The USDC transfer does not match the amount in the sell intent'
     );
     return findConversionById(conversion.id);
   }
@@ -721,6 +751,272 @@ async function reconcileSell(
   return verifiedConversion
     ? settleSell(verifiedConversion.id)
     : findConversionById(conversion.id);
+}
+
+async function scanSellIntentForTransfer(
+  intent: UnlinkedSellIntentRow,
+  safeHead: bigint,
+  treasuryAddress: Address
+): Promise<void> {
+  const scannedBlock = BigInt(
+    intent.sell_intent_scanned_block ?? '0'
+  );
+  const fromBlock = scannedBlock + 1n;
+  const toBlock =
+    fromBlock > safeHead
+      ? safeHead
+      : fromBlock + maxSellIntentLogScanBlocks - 1n > safeHead
+        ? safeHead
+        : fromBlock + maxSellIntentLogScanBlocks - 1n;
+
+  if (fromBlock <= toBlock) {
+    const logs = await opSepoliaClient.getLogs({
+      address: usdcAddress,
+      event: transferEvent,
+      args: {
+        from: getAddress(intent.embedded_wallet_address),
+        to: treasuryAddress
+      },
+      fromBlock,
+      toBlock
+    });
+    const createdAt = intent.created_at.getTime();
+    const expiresAt =
+      intent.sell_intent_expires_at?.getTime() ?? createdAt;
+    const recoverUntil = expiresAt + sellIntentRecoveryGraceMs;
+    const candidates = logs.filter(
+      (log) =>
+        log.args.value !== undefined &&
+        log.args.value > 0n &&
+        log.transactionHash !== null
+    );
+    const timestampByBlock = new Map<bigint, number>();
+    const eligibleCandidates = [];
+
+    for (const log of candidates) {
+      if (log.blockNumber === null || log.transactionHash === null) {
+        continue;
+      }
+
+      let blockTimestamp = timestampByBlock.get(log.blockNumber);
+      if (blockTimestamp === undefined) {
+        const block = await opSepoliaClient.getBlock({
+          blockNumber: log.blockNumber
+        });
+        blockTimestamp = Number(block.timestamp) * 1000;
+        timestampByBlock.set(log.blockNumber, blockTimestamp);
+      }
+
+      if (
+        blockTimestamp >= createdAt &&
+        blockTimestamp <= recoverUntil
+      ) {
+        const laterIntent = await database.query<{ exists: boolean }>(
+          `
+            SELECT EXISTS (
+              SELECT 1
+              FROM conversions newer
+              WHERE newer.account_id = $1
+                AND newer.origin = $2
+                AND newer.direction = 'USDC_TO_IDR'
+                AND newer.id <> $3
+                AND newer.sell_intent_expires_at IS NOT NULL
+                AND newer.created_at > $4
+                AND newer.created_at <= $5
+            ) AS exists
+          `,
+          [
+            intent.account_id,
+            intent.origin,
+            intent.id,
+            intent.created_at,
+            new Date(blockTimestamp)
+          ]
+        );
+        if (!laterIntent.rows[0]?.exists) {
+          eligibleCandidates.push(log);
+        }
+      }
+    }
+
+    eligibleCandidates.sort((left, right) => {
+      if (left.blockNumber !== right.blockNumber) {
+        return left.blockNumber < right.blockNumber ? -1 : 1;
+      }
+      if (left.transactionIndex !== right.transactionIndex) {
+        return left.transactionIndex - right.transactionIndex;
+      }
+      return left.logIndex - right.logIndex;
+    });
+
+    if (eligibleCandidates[0]?.transactionHash) {
+      const transactionHash = eligibleCandidates[0].transactionHash;
+      const linked = await database.query<ConversionRow>(
+        `
+          UPDATE conversions
+          SET source_tx_hash = $2,
+              status = 'PENDING',
+              failure_reason = NULL,
+              updated_at = NOW()
+          WHERE id = $1
+            AND direction = 'USDC_TO_IDR'
+            AND source_tx_hash IS NULL
+            AND status IN ('PENDING', 'FAILED')
+          RETURNING *
+        `,
+        [intent.id, transactionHash]
+      );
+      if (linked.rows[0]) {
+        await reconcileSell(
+          linked.rows[0],
+          intent.embedded_wallet_address
+        );
+        return;
+      }
+    }
+
+    await database.query(
+      `
+        UPDATE conversions
+        SET sell_intent_scanned_block = $2, updated_at = NOW()
+        WHERE id = $1 AND source_tx_hash IS NULL
+      `,
+      [intent.id, toBlock.toString()]
+    );
+  }
+
+  const currentScannedBlock =
+    fromBlock <= toBlock ? toBlock : scannedBlock;
+  const expiration = intent.sell_intent_expires_at?.getTime();
+  if (
+    expiration !== undefined &&
+    Date.now() > expiration + sellIntentRecoveryGraceMs &&
+    currentScannedBlock >= safeHead
+  ) {
+    await database.query(
+      `
+        UPDATE conversions
+        SET status = 'FAILED',
+            failure_reason = 'Sell intent expired without a matching on-chain transfer',
+            updated_at = NOW()
+        WHERE id = $1
+          AND source_tx_hash IS NULL
+          AND status = 'PENDING'
+      `,
+      [intent.id]
+    );
+  } else if (
+    expiration !== undefined &&
+    Date.now() > expiration &&
+    intent.status === 'PENDING'
+  ) {
+    await database.query(
+      `
+        UPDATE conversions
+        SET status = 'FAILED',
+            failure_reason = 'Sell intent expired; checking for a delayed transfer',
+            updated_at = NOW()
+        WHERE id = $1
+          AND source_tx_hash IS NULL
+          AND status = 'PENDING'
+      `,
+      [intent.id]
+    );
+  }
+}
+
+let sellIntentProcessorTimer: NodeJS.Timeout | null = null;
+let sellIntentProcessing = false;
+
+export async function processPendingSellIntents(): Promise<void> {
+  if (sellIntentProcessing) {
+    return;
+  }
+  sellIntentProcessing = true;
+
+  try {
+    const latestBlock = await opSepoliaClient.getBlockNumber();
+    const safeHead = latestBlock > 2n ? latestBlock - 2n : 0n;
+    const treasuryAddress = getAddress(await getTreasuryAddress());
+    const rows = await database.query<UnlinkedSellIntentRow>(
+      `
+        SELECT c.*, a.embedded_wallet_address
+        FROM conversions c
+        JOIN accounts a ON a.id = c.account_id
+        WHERE c.direction = 'USDC_TO_IDR'
+          AND c.sell_intent_expires_at IS NOT NULL
+          AND c.source_tx_hash IS NULL
+          AND c.status IN ('PENDING', 'FAILED')
+          AND c.sell_intent_expires_at >
+            NOW() - INTERVAL '24 hours'
+        ORDER BY c.created_at ASC
+        LIMIT 100
+      `
+    );
+
+    for (const intent of rows.rows) {
+      try {
+        await scanSellIntentForTransfer(
+          intent,
+          safeHead,
+          treasuryAddress
+        );
+      } catch (error) {
+        console.error(
+          `[indoraxx-api] sell intent recovery failed (${intent.id})`,
+          error
+        );
+      }
+    }
+
+    const linked = await database.query<
+      ConversionRow & { embedded_wallet_address: string }
+    >(
+      `
+        SELECT c.*, a.embedded_wallet_address
+        FROM conversions c
+        JOIN accounts a ON a.id = c.account_id
+        WHERE c.direction = 'USDC_TO_IDR'
+          AND c.status = 'PENDING'
+          AND c.source_tx_hash IS NOT NULL
+        ORDER BY c.updated_at ASC
+        LIMIT 100
+      `
+    );
+    for (const row of linked.rows) {
+      try {
+        await reconcileSell(row, row.embedded_wallet_address);
+      } catch (error) {
+        console.error(
+          `[indoraxx-api] sell conversion reconciliation failed (${row.id})`,
+          error
+        );
+      }
+    }
+  } finally {
+    sellIntentProcessing = false;
+  }
+}
+
+export function startSellIntentProcessor(): void {
+  if (sellIntentProcessorTimer) {
+    return;
+  }
+  sellIntentProcessorTimer = setInterval(() => {
+    void processPendingSellIntents().catch((error: unknown) => {
+      console.error(
+        '[indoraxx-api] sell intent processor failed',
+        error
+      );
+    });
+  }, 10_000);
+}
+
+export function stopSellIntentProcessor(): void {
+  if (sellIntentProcessorTimer) {
+    clearInterval(sellIntentProcessorTimer);
+    sellIntentProcessorTimer = null;
+  }
 }
 
 async function findConversionById(
@@ -1393,7 +1689,7 @@ export async function beginSell(
 
   try {
     publishedSnapshot =
-      requirePublishedUsdcSnapshot(
+      await requirePublishedUsdcSnapshot(
         rawRateSnapshot,
         rawSnapshotAt
       );
@@ -1467,6 +1763,265 @@ export async function beginSell(
   return toResponse(reconciled);
 }
 
+function parseSellIntentAmount(value: unknown): bigint {
+  if (
+    typeof value !== 'string' ||
+    !/^[1-9]\d*$/.test(value) ||
+    value.length > 78
+  ) {
+    throw new ConversionError(
+      'A valid positive USDC atomic amount is required',
+      400
+    );
+  }
+  return BigInt(value);
+}
+
+function isPostgresUniqueViolation(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === '23505'
+  );
+}
+
+export async function createSellIntent(
+  dynamicUserId: string,
+  rawExpectedAmount: unknown,
+  rawRateSnapshot: unknown,
+  rawSnapshotAt: unknown,
+  idempotencyKeyValue: string | undefined,
+  origin: TransactionOrigin = 'INDORAX'
+): Promise<ConversionResponse> {
+  const expectedAmount = parseSellIntentAmount(rawExpectedAmount);
+  if (
+    !idempotencyKeyValue ||
+    idempotencyKeyValue.length > 128 ||
+    !/^[A-Za-z0-9._:-]+$/.test(idempotencyKeyValue)
+  ) {
+    throw new ConversionError(
+      'A valid Idempotency-Key header is required',
+      400
+    );
+  }
+
+  let publishedSnapshot;
+  try {
+    publishedSnapshot = await requirePublishedUsdcSnapshot(
+      rawRateSnapshot,
+      rawSnapshotAt
+    );
+  } catch (error) {
+    throw new ConversionError(
+      error instanceof Error ? error.message : 'Invalid USDC rate snapshot',
+      409
+    );
+  }
+
+  const account = await findAccount(dynamicUserId);
+  const createdBlock = await opSepoliaClient.getBlockNumber();
+  const intentKey = `sell-intent:${origin}:${idempotencyKeyValue}`;
+  const expiresAt = new Date(Date.now() + sellIntentLifetimeMs);
+  const initialScannedBlock =
+    createdBlock > 0n ? createdBlock - 1n : 0n;
+
+  try {
+    const conversion = await inTransaction(async (client) => {
+      await client.query(
+        'SELECT id FROM accounts WHERE id = $1 FOR UPDATE',
+        [account.id]
+      );
+
+      const existing = await client.query<ConversionRow>(
+        `
+          SELECT *
+          FROM conversions
+          WHERE account_id = $1 AND idempotency_key = $2
+          FOR UPDATE
+        `,
+        [account.id, intentKey]
+      );
+      if (existing.rows[0]) {
+        const row = existing.rows[0];
+        if (
+          row.origin !== origin ||
+          row.expected_usdc_amount_atomic !== expectedAmount.toString() ||
+          row.rate_snapshot !== publishedSnapshot.rate.toString()
+        ) {
+          throw new ConversionError(
+            'The sell intent key was already used with different terms',
+            409
+          );
+        }
+        return row;
+      }
+
+      const activeIntent = await client.query<{ id: string }>(
+        `
+          SELECT id
+          FROM conversions
+          WHERE account_id = $1
+            AND origin = $2
+            AND direction = 'USDC_TO_IDR'
+            AND status IN ('PENDING', 'PROCESSING')
+          LIMIT 1
+          FOR UPDATE
+        `,
+        [account.id, origin]
+      );
+      if (activeIntent.rows[0]) {
+        throw new ConversionError(
+          'A sell transaction is already pending for this wallet',
+          409
+        );
+      }
+
+      const inserted = await client.query<ConversionRow>(
+        `
+          INSERT INTO conversions (
+            account_id, direction, rate_snapshot, status,
+            idempotency_key, origin, expected_usdc_amount_atomic,
+            sell_intent_expires_at, sell_intent_snapshot_at,
+            sell_intent_created_block,
+            sell_intent_scanned_block
+          )
+          VALUES (
+            $1, 'USDC_TO_IDR', $2, 'PENDING',
+            $3, $4, $5, $6, $7, $8, $9
+          )
+          RETURNING *
+        `,
+        [
+          account.id,
+          publishedSnapshot.rate,
+          intentKey,
+          origin,
+          expectedAmount.toString(),
+          expiresAt,
+          publishedSnapshot.snapshotAt,
+          createdBlock.toString(),
+          initialScannedBlock.toString()
+        ]
+      );
+      return inserted.rows[0];
+    });
+
+    return toResponse(conversion);
+  } catch (error) {
+    if (error instanceof ConversionError) {
+      throw error;
+    }
+    if (isPostgresUniqueViolation(error)) {
+      throw new ConversionError(
+        'A sell transaction is already pending for this wallet',
+        409
+      );
+    }
+    throw error;
+  }
+}
+
+export async function submitSellIntentTransaction(
+  dynamicUserId: string,
+  conversionId: string,
+  transactionHash: unknown,
+  origin: TransactionOrigin = 'INDORAX'
+): Promise<ConversionResponse> {
+  const hash = requireTransactionHash(transactionHash);
+  const { conversion, walletAddress } = await findConversion(
+    dynamicUserId,
+    conversionId
+  );
+  if (
+    conversion.direction !== 'USDC_TO_IDR' ||
+    conversion.origin !== origin ||
+    conversion.sell_intent_expires_at === null ||
+    conversion.sell_intent_expires_at === undefined
+  ) {
+    throw new ConversionError('Sell intent not found', 404);
+  }
+
+  if (conversion.source_tx_hash) {
+    if (conversion.source_tx_hash.toLowerCase() !== hash) {
+      throw new ConversionError(
+        'A different transaction hash is already attached to this sell intent',
+        409
+      );
+    }
+    return toResponse(await reconcileSell(conversion, walletAddress));
+  }
+
+  if (conversion.status !== 'PENDING') {
+    throw new ConversionError('Sell intent is no longer active', 409);
+  }
+
+  let updated: ConversionRow | undefined;
+  try {
+    const result = await database.query<ConversionRow>(
+      `
+        UPDATE conversions
+        SET source_tx_hash = $2, updated_at = NOW()
+        WHERE id = $1
+          AND account_id = $3
+          AND origin = $4
+          AND status = 'PENDING'
+          AND source_tx_hash IS NULL
+        RETURNING *
+      `,
+      [conversion.id, hash, conversion.account_id, origin]
+    );
+    updated = result.rows[0];
+  } catch (error) {
+    if (isPostgresUniqueViolation(error)) {
+      throw new ConversionError(
+        'This transaction hash is already associated with another conversion',
+        409
+      );
+    }
+    throw error;
+  }
+
+  if (!updated) {
+    throw new ConversionError('Sell intent is no longer active', 409);
+  }
+
+  return toResponse(await reconcileSell(updated, walletAddress));
+}
+
+export async function listPendingConversions(
+  dynamicUserId: string,
+  origin: TransactionOrigin
+): Promise<ConversionResponse[]> {
+  const result = await database.query<
+    ConversionRow & { embedded_wallet_address: string }
+  >(
+    `
+      SELECT c.*, a.embedded_wallet_address
+      FROM conversions c
+      JOIN accounts a ON a.id = c.account_id
+      WHERE a.dynamic_user_id = $1
+        AND c.origin = $2
+        AND c.status IN ('PENDING', 'PROCESSING')
+      ORDER BY c.created_at DESC
+      LIMIT 10
+    `,
+    [dynamicUserId, origin]
+  );
+
+  return Promise.all(
+    result.rows.map(async (row) => {
+      const { embedded_wallet_address: walletAddress, ...conversion } = row;
+      const reconciled =
+        conversion.direction === 'USDC_TO_IDR' &&
+        conversion.source_tx_hash
+          ? await reconcileSell(conversion, walletAddress)
+          : conversion;
+      return toResponse(reconciled);
+    })
+  );
+}
+
 export async function beginBuy(
   dynamicUserId: string,
   rawIdrAmount: unknown,
@@ -1479,7 +2034,7 @@ export async function beginBuy(
 
   try {
     publishedSnapshot =
-      requirePublishedUsdcSnapshot(
+      await requirePublishedUsdcSnapshot(
         rawRateSnapshot,
         rawSnapshotAt
       );
@@ -1792,12 +2347,16 @@ export async function beginBuy(
 
 export async function getConversionStatus(
   dynamicUserId: string,
-  conversionId: string
+  conversionId: string,
+  origin: TransactionOrigin = 'INDORAX'
 ): Promise<ConversionResponse> {
   const { conversion, walletAddress } = await findConversion(
     dynamicUserId,
     conversionId
   );
+  if (conversion.origin !== origin) {
+    throw new ConversionError('Conversion not found', 404);
+  }
 
   const reconciled =
     conversion.direction === 'USDC_TO_IDR'

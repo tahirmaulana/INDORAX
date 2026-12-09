@@ -10,123 +10,73 @@ export interface PendingConversionOperation {
   idempotencyKey?: string;
   transactionHash?: string;
   conversionId?: string;
+  expectedUsdcAmountAtomic?: string;
+  sellIntentExpiresAt?: string;
 }
 
-function isRecord(
-  value: unknown
-): value is Record<string, unknown> {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    !Array.isArray(value)
-  );
-}
-
-export function parsePendingConversionOperation(
-  serialized: string
+export function toPendingConversionOperation(
+  conversion: ConversionRecord,
+  tokenDecimals: number
 ): PendingConversionOperation | null {
-  let value: unknown;
-
-  try {
-    value = JSON.parse(serialized);
-  } catch {
-    return null;
-  }
-
+  const rateSnapshot = Number(conversion.rateSnapshot);
   if (
-    !isRecord(value) ||
-    (
-      value.direction !== 'BUY' &&
-      value.direction !== 'SELL'
-    ) ||
-    typeof value.amount !== 'string' ||
-    typeof value.rateSnapshot !== 'number' ||
-    !Number.isSafeInteger(
-      value.rateSnapshot
-    ) ||
-    value.rateSnapshot <= 0 ||
-    typeof value.snapshotAt !== 'string' ||
-    value.snapshotAt.length === 0
+    !Number.isSafeInteger(rateSnapshot) ||
+    rateSnapshot <= 0
   ) {
     return null;
   }
 
-  if (value.direction === 'BUY') {
+  const common = {
+    rateSnapshot,
+    snapshotAt: conversion.rateSnapshotAt ?? conversion.createdAt,
+    conversionId: conversion.id
+  };
+
+  if (conversion.direction === 'IDR_TO_USDC') {
     if (
-      !/^[1-9]\d*$/.test(value.amount) ||
-      typeof value.idempotencyKey !== 'string' ||
-      !/^[A-Za-z0-9._:-]{1,128}$/.test(
-        value.idempotencyKey
-      )
+      conversion.idrAmount === null ||
+      !/^[1-9]\d*$/.test(conversion.idrAmount)
     ) {
       return null;
     }
-
     return {
+      ...common,
       direction: 'BUY',
-      amount: value.amount,
-      rateSnapshot: value.rateSnapshot,
-      snapshotAt: value.snapshotAt,
-      idempotencyKey:
-        value.idempotencyKey,
-      ...(
-        typeof value.conversionId === 'string'
-          ? {
-              conversionId:
-                value.conversionId
-            }
-          : {}
-      )
+      amount: conversion.idrAmount
     };
   }
 
   if (
-    !/^\d+(?:\.\d{1,6})?$/.test(
-      value.amount
-    ) ||
-    (
-      typeof value.transactionHash !==
-        'string' &&
-      typeof value.conversionId !== 'string'
-    )
+    !Number.isInteger(tokenDecimals) ||
+    tokenDecimals < 0 ||
+    tokenDecimals > 18
   ) {
+    return null;
+  }
+  const atomicAmount =
+    conversion.expectedUsdcAmountAtomic ??
+    conversion.usdcAmountAtomic;
+  if (atomicAmount === null || !/^[1-9]\d*$/.test(atomicAmount)) {
     return null;
   }
 
-  if (
-    value.transactionHash !== undefined &&
-    (
-      typeof value.transactionHash !==
-        'string' ||
-      !/^0x[0-9a-fA-F]{64}$/.test(
-        value.transactionHash
-      )
-    )
-  ) {
-    return null;
-  }
+  const scale = 10n ** BigInt(tokenDecimals);
+  const atomic = BigInt(atomicAmount);
+  const whole = (atomic / scale).toString();
+  const fraction = (atomic % scale)
+    .toString()
+    .padStart(tokenDecimals, '0')
+    .replace(/0+$/, '');
 
   return {
+    ...common,
     direction: 'SELL',
-    amount: value.amount,
-    rateSnapshot: value.rateSnapshot,
-    snapshotAt: value.snapshotAt,
-    ...(
-      typeof value.transactionHash === 'string'
-        ? {
-            transactionHash:
-              value.transactionHash
-          }
-        : {}
-    ),
-    ...(
-      typeof value.conversionId === 'string'
-        ? {
-            conversionId:
-              value.conversionId
-          }
-        : {}
-    )
+    amount: `${whole}${fraction ? `.${fraction}` : ''}`,
+    transactionHash:
+      conversion.sourceTransactionHash ?? undefined,
+    expectedUsdcAmountAtomic: atomicAmount,
+    sellIntentExpiresAt:
+      conversion.sellIntentExpiresAt ?? undefined
   };
 }
 

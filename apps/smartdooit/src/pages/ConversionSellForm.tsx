@@ -24,10 +24,12 @@ const transferAbi = [
 
 interface PendingSell {
   amount: string;
-  transactionHash: string;
+  transactionHash?: string;
   rateSnapshot: number;
   snapshotAt: string;
   conversionId?: string;
+  expectedUsdcAmountAtomic?: string;
+  sellIntentExpiresAt?: string;
 }
 
 function parseUsdcAmount(value: string, decimals: number): bigint | null {
@@ -61,6 +63,16 @@ function formatUsdc(amountAtomic: bigint, decimals: number): string {
     .padStart(decimals, '0')
     .replace(/0+$/, '');
   return `${whole}${fraction ? `,${fraction}` : ''} USDC`;
+}
+
+function formatUsdcInput(amountAtomic: bigint, decimals: number): string {
+  const scale = 10n ** BigInt(decimals);
+  const whole = (amountAtomic / scale).toString();
+  const fraction = (amountAtomic % scale)
+    .toString()
+    .padStart(decimals, '0')
+    .replace(/0+$/, '');
+  return `${whole}${fraction ? `.${fraction}` : ''}`;
 }
 
 function formatIdr(amount: bigint): string {
@@ -195,7 +207,10 @@ export function ConversionSellForm({
           cryptoPayApi.getConversionConfig(token),
           cryptoPayApi.synchronizeAccount(token, primaryWallet.address)
         ]);
-        const loadedBalances = await cryptoPayApi.getOnchainBalances(token);
+        const [loadedBalances, pendingConversions] = await Promise.all([
+          cryptoPayApi.getOnchainBalances(token),
+          cryptoPayApi.getPendingConversions(token)
+        ]);
         if (parseAtomicAmount(loadedBalances.usdcAtomic) === null) {
           throw new Error('API mengembalikan saldo USDC yang tidak valid.');
         }
@@ -203,6 +218,40 @@ export function ConversionSellForm({
         if (!cancelled) {
           setConfig(loadedConfig);
           setBalances(loadedBalances);
+          const pendingConversion = pendingConversions.find(
+            (item) => item.direction === 'USDC_TO_IDR'
+          );
+          if (pendingConversion) {
+            const atomicAmount =
+              pendingConversion.expectedUsdcAmountAtomic ??
+              pendingConversion.usdcAmountAtomic ??
+              undefined;
+            const operation: PendingSell = {
+              amount:
+                atomicAmount && /^\d+$/.test(atomicAmount)
+                  ? formatUsdcInput(
+                      BigInt(atomicAmount),
+                      loadedConfig.token.decimals
+                    )
+                  : '',
+              rateSnapshot: Number(pendingConversion.rateSnapshot),
+              snapshotAt:
+                pendingConversion.rateSnapshotAt ??
+                pendingConversion.createdAt,
+              conversionId: pendingConversion.id,
+              transactionHash:
+                pendingConversion.sourceTransactionHash ?? undefined,
+              expectedUsdcAmountAtomic:
+                pendingConversion.expectedUsdcAmountAtomic ?? undefined,
+              sellIntentExpiresAt:
+                pendingConversion.sellIntentExpiresAt ?? undefined
+            };
+            setPendingSell(operation);
+            if (operation.transactionHash) {
+              setConversion(pendingConversion);
+              void resumePendingOperation(token, operation);
+            }
+          }
         }
       } catch (loadError: unknown) {
         if (!cancelled) {
@@ -250,21 +299,14 @@ export function ConversionSellForm({
     token: string,
     operation: PendingSell
   ): Promise<void> {
-    let active = operation;
-    let currentConversion = active.conversionId
-      ? await cryptoPayApi.getConversionStatus(token, active.conversionId)
-      : await cryptoPayApi.sellUsdc(
-          token,
-          active.transactionHash,
-          active.rateSnapshot,
-          active.snapshotAt
-        );
-
-    if (!active.conversionId) {
-      active = { ...active, conversionId: currentConversion.id };
-      setPendingSell(active);
+    if (!operation.conversionId) {
+      throw new Error('Sell intent tidak tersedia untuk diperiksa.');
     }
 
+    let currentConversion = await cryptoPayApi.getConversionStatus(
+      token,
+      operation.conversionId
+    );
     setConversion(currentConversion);
     for (let attempt = 0; attempt < 30; attempt += 1) {
       if (
@@ -292,6 +334,74 @@ export function ConversionSellForm({
     }
   }
 
+  async function sendPendingIntentAndPoll(
+    token: string,
+    operation: PendingSell
+  ): Promise<void> {
+    if (!config || !primaryWallet || !operation.conversionId) {
+      throw new Error('Data sell intent belum lengkap.');
+    }
+    if (
+      operation.sellIntentExpiresAt &&
+      Date.now() >= Date.parse(operation.sellIntentExpiresAt)
+    ) {
+      throw new Error(
+        'Sell intent sudah kedaluwarsa. Muat ulang status sebelum membuat transaksi baru.'
+      );
+    }
+
+    const expectedAmount =
+      operation.expectedUsdcAmountAtomic !== undefined
+        ? BigInt(operation.expectedUsdcAmountAtomic)
+        : parseUsdcAmount(operation.amount, config.token.decimals);
+    if (expectedAmount === null || expectedAmount <= 0n) {
+      throw new Error('Jumlah pada sell intent tidak valid.');
+    }
+
+    const currentBalances = await cryptoPayApi.getOnchainBalances(
+      token,
+      true
+    );
+    setBalances(currentBalances);
+    const currentBalanceAtomic = parseAtomicAmount(
+      currentBalances.usdcAtomic
+    );
+    if (currentBalanceAtomic === null) {
+      throw new Error('API mengembalikan saldo USDC yang tidak valid.');
+    }
+    if (expectedAmount > currentBalanceAtomic) {
+      throw new Error('Saldo USDC tidak mencukupi.');
+    }
+
+    const treasuryAddress =
+      config.conversion.treasuryWalletAddress;
+    if (!treasuryAddress) {
+      throw new Error('Treasury wallet belum dikonfigurasi.');
+    }
+
+    const transactionHash = await sendUsdc(
+      primaryWallet,
+      config.token.contractAddress,
+      treasuryAddress,
+      expectedAmount,
+      config.network.chainId
+    );
+    if (!/^0x[0-9a-fA-F]{64}$/.test(transactionHash)) {
+      throw new Error('Wallet tidak mengembalikan hash transaksi yang valid.');
+    }
+
+    const operationWithHash = { ...operation, transactionHash };
+    setPendingSell(operationWithHash);
+    const linkedConversion =
+      await cryptoPayApi.submitSellIntentTransaction(
+        token,
+        operation.conversionId,
+        transactionHash
+      );
+    setConversion(linkedConversion);
+    await submitAndPoll(token, operationWithHash);
+  }
+
   async function resumePendingOperation(
     token: string,
     operation: PendingSell
@@ -299,7 +409,11 @@ export function ConversionSellForm({
     setProcessing(true);
     setError('');
     try {
-      await submitAndPoll(token, operation);
+      if (operation.transactionHash) {
+        await submitAndPoll(token, operation);
+      } else {
+        await sendPendingIntentAndPoll(token, operation);
+      }
     } catch (resumeError: unknown) {
       if (
         resumeError instanceof CryptoPayApiError &&
@@ -349,7 +463,11 @@ export function ConversionSellForm({
     setError('');
     try {
       if (pendingSell) {
-        await submitAndPoll(token, pendingSell);
+        if (pendingSell.transactionHash) {
+          await submitAndPoll(token, pendingSell);
+        } else {
+          await sendPendingIntentAndPoll(token, pendingSell);
+        }
         return;
       }
       if (
@@ -393,26 +511,27 @@ export function ConversionSellForm({
         throw new Error('Saldo USDC tidak mencukupi.');
       }
 
-      const transactionHash = await sendUsdc(
-        primaryWallet,
-        config.token.contractAddress,
-        config.conversion.treasuryWalletAddress,
-        amountAtomic,
-        config.network.chainId
+      const sellIntent = await cryptoPayApi.createSellIntent(
+        token,
+        amountAtomic.toString(),
+        currentConfig.conversion.idrPerUsdc,
+        currentConfig.conversion.snapshotAt,
+        `cryptopay-sell:${window.crypto.randomUUID()}`
       );
-      if (!/^0x[0-9a-fA-F]{64}$/.test(transactionHash)) {
-        throw new Error('Wallet tidak mengembalikan hash transaksi yang valid.');
-      }
 
       const operation: PendingSell = {
         amount,
-        transactionHash,
-        rateSnapshot: config.conversion.idrPerUsdc,
-        snapshotAt: config.conversion.snapshotAt
+        rateSnapshot: currentConfig.conversion.idrPerUsdc,
+        snapshotAt: currentConfig.conversion.snapshotAt,
+        conversionId: sellIntent.id,
+        expectedUsdcAmountAtomic:
+          sellIntent.expectedUsdcAmountAtomic ?? amountAtomic.toString(),
+        sellIntentExpiresAt:
+          sellIntent.sellIntentExpiresAt ?? undefined
       };
       setPendingSell(operation);
       setConversion(null);
-      await submitAndPoll(token, operation);
+      await sendPendingIntentAndPoll(token, operation);
     } catch (submitError: unknown) {
       if (
         submitError instanceof CryptoPayApiError &&
@@ -590,7 +709,9 @@ export function ConversionSellForm({
               {processing
                 ? 'Menunggu transaksi...'
                 : pendingSell
-                  ? 'Lanjutkan transaksi'
+                  ? pendingSell.transactionHash
+                    ? 'Periksa status transaksi'
+                    : 'Lanjutkan transfer USDC'
                   : 'Konfirmasi Jual USDC'}
             </button>
           </form>

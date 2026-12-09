@@ -191,9 +191,45 @@ test('proxies conversion history to Indorax using the Dynamic access token', asy
   assert.equal(upstreamAuthorization, 'Bearer dynamic-access-token');
 });
 
+test('proxies pending CryptoPay conversions with the CryptoPay origin', async () => {
+  const upstreamRequest: { init?: RequestInit } = {};
+  const indoraxConnector = {
+    async request(path: string, init: RequestInit) {
+      assert.equal(path, '/api/conversions/pending');
+      upstreamRequest.init = init;
+      return Response.json({ conversions: [] });
+    }
+  };
+  const app = createApp(
+    config,
+    createXopayConnector(config, async () => Response.json({})),
+    indoraxConnector
+  );
+
+  const response = await app.request('/api/conversions/pending', {
+    headers: {
+      Authorization: 'Bearer dynamic-access-token',
+      'X-SmartDooit-Session': xopaySession
+    }
+  });
+  const headers = new Headers(upstreamRequest.init?.headers);
+
+  assert.equal(response.status, 200);
+  assert.equal(
+    headers.get('X-SmartDooit-Transaction-Origin'),
+    'CRYPTOPAY'
+  );
+  assert.equal(headers.get('X-SmartDooit-Internal-Key'), config.internalApiKey);
+});
+
 for (const [smartDooitPath, indoraxPath] of [
   ['/api/conversions/buy', '/api/conversions/buy'],
   ['/api/conversions/sell', '/api/conversions/sell'],
+  ['/api/conversions/sell/intents', '/api/conversions/sell/intents'],
+  [
+    '/api/conversions/intent-1/sell-transaction',
+    '/api/conversions/intent-1/sell-transaction'
+  ],
   ['/api/psp/deposit', '/api/deposits'],
   ['/api/psp/withdrawal', '/api/withdrawals']
 ] as const) {
@@ -246,6 +282,7 @@ for (const [smartDooitPath, indoraxPath] of [
 for (const [path, method, body] of [
   ['/api/conversions/config', 'GET', undefined],
   ['/api/conversions', 'GET', undefined],
+  ['/api/conversions/pending', 'GET', undefined],
   ['/api/conversions/conversion-1', 'GET', undefined],
   ['/api/wallet/onchain', 'GET', undefined],
   ['/api/account/synchronize', 'POST', { walletAddress: '0xabc' }],

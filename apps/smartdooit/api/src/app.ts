@@ -274,6 +274,21 @@ export function createApp(
     );
   });
 
+  app.get('/api/conversions/pending', async (context) => {
+    const access = getCryptoPayAccess(context, config);
+    if ('response' in access) {
+      return access.response;
+    }
+
+    return proxyIndorax(
+      context,
+      indoraxConnector.request('/api/conversions/pending', {
+        method: 'GET',
+        headers: createIndoraxHeaders(access.token, config, true)
+      })
+    );
+  });
+
   app.get('/api/conversions/:conversionId', async (context) => {
     const access = getCryptoPayAccess(context, config);
     if ('response' in access) {
@@ -287,7 +302,7 @@ export function createApp(
         `/api/conversions/${encodeURIComponent(conversionId)}`,
         {
           method: 'GET',
-          headers: createIndoraxHeaders(access.token, config)
+          headers: createIndoraxHeaders(access.token, config, true)
         }
       )
     );
@@ -309,6 +324,28 @@ export function createApp(
       indoraxConnector,
       '/api/conversions/sell'
     )
+  );
+
+  app.post('/api/conversions/sell/intents', (context) =>
+    forwardCryptoPayPost(
+      context,
+      config,
+      indoraxConnector,
+      '/api/conversions/sell/intents'
+    )
+  );
+
+  app.post(
+    '/api/conversions/:conversionId/sell-transaction',
+    (context) =>
+      forwardCryptoPayPost(
+        context,
+        config,
+        indoraxConnector,
+        `/api/conversions/${encodeURIComponent(
+          context.req.param('conversionId')
+        )}/sell-transaction`
+      )
   );
 
   app.post('/api/psp/deposit', (context) =>
