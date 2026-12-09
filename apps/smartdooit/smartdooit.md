@@ -1,74 +1,95 @@
-﻿# Crypto Pay: rute yang digunakan
+# Crypto Pay di SmartDooit
 
-Dokumen ini mencatat rute frontend dan endpoint XoPay yang dipanggil oleh implementasi Crypto Pay saat ini.
+SmartDooit memiliki halaman Crypto Pay, kontrak adapter, API service, dan connector XoPay. Alur pembayaran browser melewati API SmartDooit sebelum mencapai XoPay.
 
-## Rute frontend
+## Struktur dan integrasi
 
-| Metode | Path | Keterangan |
+- `src/pages/CryptoPaymentPage.tsx` menyediakan login, pemindai QR, konfirmasi pembayaran, dan struk.
+- `src/api/client.ts` adalah client browser yang menggunakan kontrak API SmartDooit.
+- `src/integration.tsx` mendefinisikan path `/crypto-pay`, label navigasi, dan ikon fitur.
+- `api/src/app.ts` menyediakan route API SmartDooit.
+- `api/src/session.ts` mengenkripsi token provider sebagai sesi adapter AES-256-GCM.
+- `api/src/config.ts` memvalidasi konfigurasi proses API.
+- `api/src/index.ts` menjalankan server API mandiri.
+- `api/src/providers/xopay.ts` meneruskan operasi ke endpoint XoPay.
+
+Aplikasi web mengimpor halaman dan metadata rute dari paket `@indoraxx/smartdooit`. `apps/web/src/App.tsx` memasang path dan navigasi ke shell Indorax. API service dapat dijalankan dan di-deploy secara mandiri dari `apps/smartdooit/api`.
+
+## Rute browser dan SmartDooit API
+
+| Metode | Path | Fungsi |
 | --- | --- | --- |
-| GET (navigasi browser) | `/crypto-pay` | Halaman Crypto Pay di aplikasi web Indorax. Rute ini memuat `CryptoPaymentPage`; tautannya tersedia di navigasi sidebar dan menu header. |
+| GET | `/crypto-pay` | Memuat halaman Crypto Pay. |
+| GET | `/api/health` | Memeriksa kesiapan API SmartDooit. |
+| POST | `/api/auth/login` | Menerima username dan password pembayar; menghasilkan sesi SmartDooit dan data wallet. |
+| GET | `/api/me` | Mengambil wallet pembayar menggunakan sesi SmartDooit. |
+| POST | `/api/qr/resolve` | Memvalidasi payload QR dan mengembalikan payment intent. |
+| POST | `/api/payments` | Meneruskan permintaan pembayaran berupa QR, PIN, dan nominal opsional. |
 
-Pendaftaran rute dan tautan navigasi saat ini berada di `apps/web/src/App.tsx`. Implementasi halaman berada di `apps/smartdooit/src/pages/CryptoPaymentPage.tsx`.
+Semua API route menggunakan base URL `VITE_SMARTDOOIT_API_URL`, yang menyertakan prefix `/api`, misalnya `http://localhost:3001/api`.
 
-### Penjelasan rute frontend
+## Connector XoPay
 
-`/crypto-pay` adalah alamat browser untuk halaman Crypto Pay. Aplikasi web Indorax menangani path ini dan menampilkan halaman dari paket SmartDooit. Sidebar dan menu header mengarahkan pengguna ke alamat yang sama.
+API SmartDooit menerjemahkan route adapter ke endpoint provider berikut:
 
-## Endpoint API XoPay
-
-Semua endpoint di bawah relatif terhadap `VITE_XOPAY_API_URL`. Isi variabel dengan base URL API, misalnya `https://<host-xopay>/api`; client menambahkan path endpoint ke URL tersebut.
-
-| Metode | Path | Kegunaan |
+| Route SmartDooit | Endpoint XoPay | Data utama |
 | --- | --- | --- |
-| POST | `/auth/login` | Login dengan `{ "username": "...", "password": "..." }`. Respons token disimpan di `sessionStorage` sebagai `xopay_token`. |
-| GET | `/me` | Memuat wallet akun yang sedang login saat sesi dipulihkan. Mengirim `Authorization: Bearer <token>`. |
-| POST | `/qr/resolve` | Memeriksa payload QR dengan `{ "qr": "..." }` dan memperoleh detail payment intent. Mengirim token bila tersedia. |
-| POST | `/payments` | Membayar dengan `{ "qr": "...", "pin": "..." }`, atau `{ "qr": "...", "amount": 123, "pin": "..." }` untuk tagihan yang mengizinkan nominal input. Mengirim token bila tersedia. |
+| `POST /api/auth/login` | `POST /api/auth/login` | Username dan password; respons wallet dan token provider. |
+| `GET /api/me` | `GET /api/me` | Token provider; respons wallet dan saldo IDR. |
+| `POST /api/qr/resolve` | `POST /api/qr/resolve` | Payload QR; respons ID payment intent, penerima, nominal, dan waktu kedaluwarsa. |
+| `POST /api/payments` | `POST /api/payments` | Payload QR, PIN, dan nominal opsional; respons transaksi, payer, dan payee. |
 
-### Penjelasan endpoint API
+API service membaca `XOPAY_API_BASE_URL`, lalu menambahkan path endpoint provider. Contoh base URL: `https://<host-xopay>/api`.
 
-- **`POST /auth/login`** mengirim username dan password ke XoPay. Jika berhasil, token sesi disimpan di `sessionStorage`, sedangkan data wallet digunakan untuk menampilkan akun dan saldo.
-- **`GET /me`** mengambil ulang wallet berdasarkan token yang tersimpan ketika halaman dibuka kembali. Token valid memulihkan tampilan akun.
-- **`POST /qr/resolve`** mengirim teks hasil pemindaian QR agar XoPay memvalidasi dan mengembalikan detail tagihan, seperti penerima dan nominal. Halaman menampilkan rincian sebelum pembayar mengonfirmasi lewat `/payments`.
-- **`POST /payments`** mengirim QR, PIN, dan nominal bila diperlukan untuk meminta XoPay memproses pembayaran. Endpoint ini dipanggil setelah pengguna meninjau dan mengonfirmasi tagihan. Hasilnya digunakan untuk menampilkan struk transaksi.
-- Header `Authorization: Bearer <token>` menyertai permintaan `/me`, `/qr/resolve`, dan `/payments`. `/auth/login` menerima kredensial dan menghasilkan token sesi.
+## Sesi dan alur data
 
-Logout menghapus `xopay_token` dari `sessionStorage` pada browser.
+1. Browser mengirim login ke `POST /api/auth/login`.
+2. API SmartDooit meneruskan kredensial ke XoPay. Token XoPay dienkripsi menjadi token sesi adapter; browser menerima token adapter dan menyimpannya di `sessionStorage` sebagai `smartdooit_session`.
+3. Browser menyertakan token adapter dengan header `Authorization: Bearer <token>` pada permintaan terautentikasi.
+4. SmartDooit mendekripsi token adapter di server dan meneruskan token XoPay ke endpoint provider. Masa berlaku sesi mengikuti expiry JWT XoPay.
+5. Setelah QR dibaca, browser meminta resolusi tagihan. Halaman menampilkan penerima dan nominal sebelum pembayar mengonfirmasi.
+6. Browser mengirim QR, PIN, dan nominal opsional ke route pembayaran. API SmartDooit meneruskannya ke XoPay, lalu halaman menampilkan respons sebagai struk.
+7. Logout menghapus token sesi adapter dari `sessionStorage`.
 
-## Paket data, tujuan, dan pengguna
+Kredensial login dan PIN diproses dalam memori lalu diteruskan ke XoPay. Token provider disimpan sebagai sesi terenkripsi dan didekripsi sementara di memori API saat request terautentikasi diteruskan.
 
-### Paket frontend
+## Konfigurasi dan proses
 
-Aplikasi web mengimpor halaman dari paket `@indoraxx/smartdooit`. Paket ini menyediakan halaman Crypto Pay dan client XoPay. Saat pengguna membuka `/crypto-pay`, aplikasi web memuat halaman tersebut dan client SmartDooit mengelola request ke XoPay.
+### API SmartDooit
 
-### Data yang dikirim ke XoPay
+Variabel proses API didefinisikan di `api/.env.example`:
 
-| Rute | Data keluar dari browser | Tujuan dan pemakai |
-| --- | --- | --- |
-| `POST /auth/login` | Username dan password | Dikirim dari halaman login Crypto Pay langsung ke XoPay untuk autentikasi pengguna/pembayar. Respons berisi token dan wallet. |
-| `GET /me` | Token pada header `Authorization` | Dikirim ke XoPay untuk memulihkan wallet milik pembayar. Respons berisi data wallet, termasuk saldo IDR. |
-| `POST /qr/resolve` | Teks QR pada `{ "qr": "..." }`, serta token sesi saat tersedia | Dikirim ke XoPay agar payload tagihan diperiksa. Respons berisi payment intent: ID, penerima, nominal (bisa kosong untuk QR nominal-variabel), dan waktu kedaluwarsa. Halaman menampilkan rincian ini kepada pembayar sebelum konfirmasi. |
-| `POST /payments` | Teks QR dan PIN; nominal juga dikirim jika dipilih/diperlukan | Dikirim ke XoPay untuk memproses pembayaran dari wallet pembayar ke penerima yang ditentukan QR. Respons berisi transaksi serta data payer dan payee; halaman menampilkan hasilnya sebagai struk. |
+- `XOPAY_API_BASE_URL`: base URL provider yang berakhiran `/api`.
+- `SMARTDOOIT_SESSION_ENCRYPTION_KEY`: kunci AES-256 berbentuk 64 karakter hexadecimal.
+- `SMARTDOOIT_CORS_ORIGINS`: daftar origin web Indorax yang dipisahkan koma.
+- `HOST` dan `PORT`: alamat bind server; default lokal `0.0.0.0:3001`.
 
-Data wallet yang digunakan UI mencakup ID, username, nama tampilan, saldo, dan mata uang. Hasil transaksi memuat ID transaksi, nominal, status, dan waktu transaksi.
+Buat kunci sesi dengan:
 
-### Pihak yang terlibat
+```powershell
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
 
-- **Pembayar** memakai halaman Crypto Pay untuk login, memindai QR, meninjau tagihan, memasukkan PIN, dan melihat struk.
-- **Penerima/payee** ditentukan oleh payment intent dari QR. UI menampilkan identitas penerima sebelum pembayaran; kredensial login yang digunakan adalah milik pembayar.
-- **XoPay** menerima request API, memvalidasi sesi dan QR, lalu menangani pemrosesan pembayaran.
-- **Indorax web** memuat UI SmartDooit. Browser mengirim request API Crypto Pay langsung ke URL XoPay yang dikonfigurasi.
+Jalankan service dari root repository:
 
-## Konfigurasi
+```powershell
+npm run dev:smartdooit-api
+```
 
-- Variabel frontend: `VITE_XOPAY_API_URL`.
-- Client yang membentuk request: `apps/smartdooit/src/auth/xopay.ts`.
-- Nilai `VITE_*` harus tersedia saat frontend dibuild. Untuk deployment Railway, atur variabel pada service frontend; Docker build meneruskannya ke build Vite.
-- Browser mengakses API XoPay secara langsung. Karena itu, origin frontend Indorax juga harus diizinkan oleh konfigurasi CORS pada server XoPay.
+### Frontend dan deployment
 
-## Alur ringkas
+- Frontend menggunakan `VITE_SMARTDOOIT_API_URL`; set nilainya pada environment frontend saat build.
+- API service menggunakan variabel dari `api/.env.example`; di Railway set nilainya pada service SmartDooit API.
+- Dockerfile API: `apps/smartdooit/api/Dockerfile`, dengan build context root repository.
+- Dockerfile frontend meneruskan `VITE_SMARTDOOIT_API_URL` ke Vite build.
+- Atur `SMARTDOOIT_CORS_ORIGINS` ke origin frontend yang digunakan, termasuk `http://localhost:5173` untuk pengembangan lokal.
 
-1. Pengguna membuka `/crypto-pay`.
-2. Halaman memulihkan sesi lewat `GET /me` saat token tersimpan. Pengguna membuat sesi lewat `POST /auth/login`.
-3. Setelah QR dibaca, halaman memanggil `POST /qr/resolve`.
-4. Setelah pengguna mengonfirmasi pembayaran, halaman memanggil `POST /payments`.
+XoPay tetap mengelola akun, saldo, QR, dan transaksi. Rute `/api/deposits` serta `/api/withdrawals` pada `apps/api` tetap melayani alur deposit dan withdrawal Indorax.
+
+## Pengujian
+
+```powershell
+npm test --workspace @indoraxx/smartdooit-api
+npm run typecheck --workspace @indoraxx/smartdooit-api
+npm run build --workspace @indoraxx/smartdooit-api
+```

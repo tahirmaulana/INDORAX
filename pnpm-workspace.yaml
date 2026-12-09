@@ -1,5 +1,6 @@
 packages:
   - "apps/*"
+  - "apps/smartdooit/api"
   - "packages/*"
 linkWorkspacePackages: true
 allowBuilds:

@@ -51,11 +51,18 @@ project token dari Railway. API berjalan di
 
 ## Crypto Pay
 
-Implementasi Crypto Pay berada di workspace `apps/smartdooit` dan dimuat pada
-route `/crypto-pay` di aplikasi web Indorax. Web hanya mendaftarkan menu dan
-route; kode scanner, autentikasi XoPay, dan alur pembayaran berada di
-`apps/smartdooit`. Scanner membaca QR melalui kamera browser, lalu pembayaran
-memakai akun dan saldo IDR XoPay. Origin web harus diizinkan oleh CORS XoPay.
+Implementasi Crypto Pay berada di workspace `apps/smartdooit`. Workspace ini
+memuat halaman, route metadata, client adapter browser, API service mandiri,
+connector XoPay, konfigurasi, dan pengujian. Aplikasi web Indorax memasang
+metadata route `/crypto-pay`; browser mengirim request ke API SmartDooit, yang
+meneruskannya ke XoPay. Origin web harus diizinkan oleh
+`SMARTDOOIT_CORS_ORIGINS` pada service API SmartDooit.
+
+Jalankan API SmartDooit secara lokal dengan `npm run dev:smartdooit-api`.
+Salin `apps/smartdooit/api/.env.example` ke `apps/smartdooit/api/.env`, buat
+`SMARTDOOIT_SESSION_ENCRYPTION_KEY` dengan perintah yang tercantum di
+[`apps/smartdooit/smartdooit.md`](apps/smartdooit/smartdooit.md), lalu atur
+`VITE_SMARTDOOIT_API_URL=http://localhost:3001/api` untuk web.
 
 ## Persiapan lokal
 
@@ -82,10 +89,14 @@ Atur nilai environment di `.env` sebelum memulai layanan:
 | `OP_SEPOLIA_RPC_URL` | Endpoint RPC Optimism Sepolia yang digunakan untuk pembacaan on-chain. |
 | `CORS_ORIGINS` | Origin web yang dipisahkan koma dan diizinkan memanggil API, seperti `http://localhost:5173`. |
 | `VITE_API_URL` | URL dasar API untuk aplikasi web. Biarkan kosong saat API disajikan dari origin yang sama. |
-| `VITE_XOPAY_API_URL` | URL dasar API XoPay, termasuk `/api`; XoPay harus mengizinkan origin web Indorax melalui CORS. |
+| `VITE_SMARTDOOIT_API_URL` | URL dasar API SmartDooit, termasuk `/api`; frontend membacanya saat build. |
 | `XOPAY_PUBLIC_WITHDRAWAL_URL` | URL publik HTTPS XoPay `POST /api/partner/withdrawals`; tidak boleh memakai localhost atau private hostname. |
 | `XOPAY_PUBLIC_DEPOSIT_URL` | URL publik HTTPS XoPay `POST /api/partner/deposits`; tidak boleh memakai localhost atau private hostname. |
 | `INDORAX_WITHDRAWAL_API_KEY` | Bearer key acak minimal 32 karakter; nilainya harus sama dengan konfigurasi XoPay dan hanya disimpan di backend. |
+
+API SmartDooit memiliki environment service tersendiri. Atur `XOPAY_API_BASE_URL`,
+`SMARTDOOIT_SESSION_ENCRYPTION_KEY`, `SMARTDOOIT_CORS_ORIGINS`, `HOST`, dan
+`PORT` pada `apps/smartdooit/api/.env` lokal atau service Railway SmartDooit API.
 
 Skema database ada di
 [`apps/api/src/database/schema.sql`](apps/api/src/database/schema.sql). Terapkan

@@ -1,4 +1,4 @@
-export interface XopayWallet {
+export interface CryptoPayWallet {
   id: string;
   username: string;
   name: string;
@@ -7,7 +7,7 @@ export interface XopayWallet {
   currency: 'IDR';
 }
 
-export interface XopayPaymentResolution {
+export interface CryptoPayPaymentResolution {
   paymentIntent: {
     id: string;
     payee: {
@@ -19,7 +19,7 @@ export interface XopayPaymentResolution {
   };
 }
 
-export interface XopayPaymentResult {
+export interface CryptoPayPaymentResult {
   ok: true;
   transaction: {
     id: string;
@@ -27,25 +27,25 @@ export interface XopayPaymentResult {
     status: 'COMPLETED';
     createdAt: string;
   };
-  payer: XopayWallet;
-  payee: XopayWallet;
+  payer: CryptoPayWallet;
+  payee: CryptoPayWallet;
 }
 
-interface XopayResponseError {
+interface ApiResponseError {
   error?: unknown;
 }
 
-const TOKEN_KEY = 'xopay_token';
+const TOKEN_KEY = 'smartdooit_session';
 const apiBaseUrl =
-  import.meta.env.VITE_XOPAY_API_URL?.trim().replace(/\/+$/, '') ?? '';
+  import.meta.env.VITE_SMARTDOOIT_API_URL?.trim().replace(/\/+$/, '') ?? '';
 
-export class XopayApiError extends Error {
+export class CryptoPayApiError extends Error {
   constructor(
     message: string,
     public readonly status: number
   ) {
     super(message);
-    this.name = 'XopayApiError';
+    this.name = 'CryptoPayApiError';
   }
 }
 
@@ -53,7 +53,7 @@ function getToken(): string | null {
   try {
     return window.sessionStorage.getItem(TOKEN_KEY);
   } catch (error) {
-    throw new Error('Penyimpanan sesi XoPay tidak tersedia.', {
+    throw new Error('Penyimpanan sesi SmartDooit tidak tersedia.', {
       cause: error
     });
   }
@@ -63,7 +63,7 @@ function setToken(token: string): void {
   try {
     window.sessionStorage.setItem(TOKEN_KEY, token);
   } catch (error) {
-    throw new Error('Sesi XoPay tidak dapat disimpan di browser.', {
+    throw new Error('Sesi SmartDooit tidak dapat disimpan di browser.', {
       cause: error
     });
   }
@@ -73,7 +73,7 @@ function clearToken(): void {
   try {
     window.sessionStorage.removeItem(TOKEN_KEY);
   } catch (error) {
-    throw new Error('Sesi XoPay tidak dapat dihapus dari browser.', {
+    throw new Error('Sesi SmartDooit tidak dapat dihapus dari browser.', {
       cause: error
     });
   }
@@ -85,7 +85,7 @@ async function request<T>(
   token?: string
 ): Promise<T> {
   if (!apiBaseUrl) {
-    throw new Error('VITE_XOPAY_API_URL belum dikonfigurasi.');
+    throw new Error('VITE_SMARTDOOIT_API_URL belum dikonfigurasi.');
   }
 
   const headers = new Headers(init.headers);
@@ -102,7 +102,7 @@ async function request<T>(
     });
   } catch (error) {
     throw new Error(
-      'XoPay tidak dapat dijangkau. Periksa URL API dan konfigurasi CORS XoPay.',
+      'SmartDooit API tidak dapat dijangkau. Periksa URL API dan konfigurasi CORS.',
       { cause: error }
     );
   }
@@ -112,7 +112,7 @@ async function request<T>(
     body = await response.json();
   } catch (error) {
     if (response.ok) {
-      throw new Error('XoPay mengembalikan respons JSON yang tidak valid.', {
+      throw new Error('SmartDooit API mengembalikan respons JSON yang tidak valid.', {
         cause: error
       });
     }
@@ -121,16 +121,16 @@ async function request<T>(
     const message =
       typeof body === 'object' &&
       body !== null &&
-      typeof (body as XopayResponseError).error === 'string'
-        ? (body as XopayResponseError).error as string
-        : `XoPay mengembalikan HTTP ${response.status}.`;
-    throw new XopayApiError(message, response.status);
+      typeof (body as ApiResponseError).error === 'string'
+        ? (body as ApiResponseError).error as string
+        : `SmartDooit API mengembalikan HTTP ${response.status}.`;
+    throw new CryptoPayApiError(message, response.status);
   }
 
   return body as T;
 }
 
-export const xopayApi = {
+export const cryptoPayApi = {
   get configured(): boolean {
     return apiBaseUrl.length > 0;
   },
@@ -140,10 +140,10 @@ export const xopayApi = {
   async login(
     username: string,
     password: string
-  ): Promise<XopayWallet> {
+  ): Promise<CryptoPayWallet> {
     const result = await request<{
       token: string;
-      wallet: XopayWallet;
+      wallet: CryptoPayWallet;
     }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password })
@@ -152,8 +152,8 @@ export const xopayApi = {
     return result.wallet;
   },
 
-  async getWallet(token: string): Promise<XopayWallet> {
-    const result = await request<{ wallet: XopayWallet }>(
+  async getWallet(token: string): Promise<CryptoPayWallet> {
+    const result = await request<{ wallet: CryptoPayWallet }>(
       '/me',
       {},
       token
@@ -161,7 +161,7 @@ export const xopayApi = {
     return result.wallet;
   },
 
-  resolveQr(qr: string): Promise<XopayPaymentResolution> {
+  resolveQr(qr: string): Promise<CryptoPayPaymentResolution> {
     return request(
       '/qr/resolve',
       {
@@ -176,7 +176,7 @@ export const xopayApi = {
     qr: string,
     pin: string,
     amount?: number
-  ): Promise<XopayPaymentResult> {
+  ): Promise<CryptoPayPaymentResult> {
     return request(
       '/payments',
       {

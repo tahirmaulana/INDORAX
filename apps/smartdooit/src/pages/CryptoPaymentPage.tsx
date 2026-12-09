@@ -11,12 +11,12 @@ import {
   type IScannerControls
 } from '@zxing/browser';
 import {
-  XopayApiError,
-  type XopayPaymentResolution,
-  type XopayPaymentResult,
-  type XopayWallet,
-  xopayApi
-} from '../auth/xopay';
+  CryptoPayApiError,
+  type CryptoPayPaymentResolution,
+  type CryptoPayPaymentResult,
+  type CryptoPayWallet,
+  cryptoPayApi
+} from '../api/client';
 
 function formatIdr(amount: number): string {
   return `Rp ${amount.toLocaleString('id-ID')}`;
@@ -155,24 +155,24 @@ function XopayQrScanner({
 }
 
 export function CryptoPaymentPage() {
-  const [wallet, setWallet] = useState<XopayWallet | null>(null);
+  const [wallet, setWallet] = useState<CryptoPayWallet | null>(null);
   const [restoringSession, setRestoringSession] = useState(true);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [cameraOpen, setCameraOpen] = useState(false);
   const [qr, setQr] = useState('');
   const [resolution, setResolution] =
-    useState<XopayPaymentResolution | null>(null);
+    useState<CryptoPayPaymentResolution | null>(null);
   const [amount, setAmount] = useState('');
   const [pin, setPin] = useState('');
-  const [receipt, setReceipt] = useState<XopayPaymentResult | null>(null);
+  const [receipt, setReceipt] = useState<CryptoPayPaymentResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
     let token: string | null;
     try {
-      token = xopayApi.getSessionToken();
+      token = cryptoPayApi.getSessionToken();
     } catch (sessionError) {
       setError(getErrorMessage(sessionError));
       setRestoringSession(false);
@@ -184,7 +184,7 @@ export function CryptoPaymentPage() {
     }
 
     let active = true;
-    void xopayApi
+    void cryptoPayApi
       .getWallet(token)
       .then((account) => {
         if (active) {
@@ -196,11 +196,11 @@ export function CryptoPaymentPage() {
           return;
         }
         if (
-          sessionError instanceof XopayApiError &&
+          sessionError instanceof CryptoPayApiError &&
           sessionError.status === 401
         ) {
           try {
-            xopayApi.logout();
+            cryptoPayApi.logout();
           } catch (storageError) {
             setError(getErrorMessage(storageError));
           }
@@ -243,7 +243,7 @@ export function CryptoPaymentPage() {
     setBusy(true);
     setError('');
     try {
-      const account = await xopayApi.login(username.trim(), password);
+      const account = await cryptoPayApi.login(username.trim(), password);
       setWallet(account);
       setPassword('');
     } catch (loginError) {
@@ -258,7 +258,7 @@ export function CryptoPaymentPage() {
     setBusy(true);
     setError('');
     try {
-      const result = await xopayApi.resolveQr(scannedQr);
+      const result = await cryptoPayApi.resolveQr(scannedQr);
       if (result.paymentIntent.payee.username === wallet?.username) {
         setError('QR milik akun sendiri tidak dapat dibayar.');
         return;
@@ -301,7 +301,7 @@ export function CryptoPaymentPage() {
     setBusy(true);
     setError('');
     try {
-      const result = await xopayApi.pay(qr, pin, enteredAmount);
+      const result = await cryptoPayApi.pay(qr, pin, enteredAmount);
       setReceipt(result);
       setPin('');
     } catch (payError) {
@@ -314,7 +314,7 @@ export function CryptoPaymentPage() {
 
   function handleLogout(): void {
     try {
-      xopayApi.logout();
+      cryptoPayApi.logout();
       setWallet(null);
       resetPayment();
       setError('');
@@ -331,7 +331,7 @@ export function CryptoPaymentPage() {
     );
   }
 
-  if (!xopayApi.configured) {
+  if (!cryptoPayApi.configured) {
     return (
       <section className="crypto-pay-page">
         <header className="crypto-pay-header">
@@ -345,8 +345,8 @@ export function CryptoPaymentPage() {
         </header>
         <div className="crypto-pay-card">
           <p className="crypto-pay-error">
-            VITE_XOPAY_API_URL belum dikonfigurasi. Atur URL API XoPay
-            hosted-dev sebelum menggunakan Scan &amp; Bayar.
+            VITE_SMARTDOOIT_API_URL belum dikonfigurasi. Atur URL API SmartDooit
+            sebelum menggunakan Scan &amp; Bayar.
           </p>
         </div>
       </section>

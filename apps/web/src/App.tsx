@@ -10,6 +10,11 @@ import {
   fetchOnchainBalances,
   synchronizeAuthenticatedAccount
 } from './auth/api';
+import {
+  CRYPTO_PAY_NAVIGATION_LABEL,
+  CRYPTO_PAY_ROUTE_PATH,
+  CryptoPayNavigationIcon
+} from '@indoraxx/smartdooit/integration';
 const AccountPage = lazy(() =>
   import('./pages/AccountPage').then((module) => ({
     default: module.AccountPage
@@ -264,11 +269,11 @@ export function App() {
                   Beli / Jual USDC Instan
                 </Link>
                 <Link
-                  to="/crypto-pay"
+                  to={CRYPTO_PAY_ROUTE_PATH}
                   className="header-dropdown-item"
                   onClick={() => setMenuOpen(false)}
                 >
-                  Crypto Pay (QR)
+                  {CRYPTO_PAY_NAVIGATION_LABEL}
                 </Link>
                 <Link
                   to="/deposit-withdrawal"
@@ -394,18 +399,13 @@ export function App() {
 
           <NavLink
             className={navClass}
-            to="/crypto-pay"
+            to={CRYPTO_PAY_ROUTE_PATH}
             onClick={closeSidebar}
           >
             <span className="nav-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                <rect x="3" y="3" width="7" height="7" rx="1" />
-                <rect x="14" y="3" width="7" height="7" rx="1" />
-                <rect x="3" y="14" width="7" height="7" rx="1" />
-                <path d="M14 14h3v3h-3zM20 14v2M17 20h4M20 18v3" />
-              </svg>
+              <CryptoPayNavigationIcon />
             </span>
-            <span className="nav-label">Crypto Pay (QR)</span>
+            <span className="nav-label">{CRYPTO_PAY_NAVIGATION_LABEL}</span>
           </NavLink>
 
           <NavLink
@@ -466,7 +466,10 @@ export function App() {
           <Routes>
             <Route path="/wallet" element={<WalletPage />} />
             <Route path="/funds" element={<FundsPage />} />
-            <Route path="/crypto-pay" element={<CryptoPaymentPage />} />
+            <Route
+              path={CRYPTO_PAY_ROUTE_PATH}
+              element={<CryptoPaymentPage />}
+            />
             <Route
               path="/deposit-withdrawal"
               element={<DepositWithdrawalPage />}
