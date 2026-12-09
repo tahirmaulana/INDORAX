@@ -135,50 +135,6 @@ async function sendUsdc(
   });
 }
 
-function getPendingStorageKey(walletAddress: string): string {
-  return `smartdooit:pending-sell:v1:${walletAddress.toLowerCase()}`;
-}
-
-function parsePendingSell(value: string): PendingSell | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(value);
-  } catch {
-    return null;
-  }
-  if (
-    typeof parsed !== 'object' ||
-    parsed === null ||
-    !('amount' in parsed) ||
-    typeof parsed.amount !== 'string' ||
-    !('transactionHash' in parsed) ||
-    typeof parsed.transactionHash !== 'string' ||
-    !/^0x[0-9a-fA-F]{64}$/.test(parsed.transactionHash) ||
-    !('rateSnapshot' in parsed) ||
-    typeof parsed.rateSnapshot !== 'number' ||
-    !Number.isSafeInteger(parsed.rateSnapshot) ||
-    parsed.rateSnapshot <= 0 ||
-    !('snapshotAt' in parsed) ||
-    typeof parsed.snapshotAt !== 'string' ||
-    !parsed.snapshotAt
-  ) {
-    return null;
-  }
-
-  return {
-    amount: parsed.amount,
-    transactionHash: parsed.transactionHash,
-    rateSnapshot: parsed.rateSnapshot,
-    snapshotAt: parsed.snapshotAt,
-    ...(
-      'conversionId' in parsed &&
-      typeof parsed.conversionId === 'string'
-        ? { conversionId: parsed.conversionId }
-        : {}
-    )
-  };
-}
-
 function statusLabel(status: CryptoPayConversionRecord['status']): string {
   switch (status) {
     case 'COMPLETED':
@@ -213,12 +169,10 @@ export function ConversionSellForm({
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState('');
 
-  const pendingStorageKey = walletAddress
-    ? getPendingStorageKey(walletAddress)
-    : null;
-
   useEffect(() => {
     let cancelled = false;
+    setPendingSell(null);
+    setConversion(null);
 
     async function loadSellData(): Promise<void> {
       if (!isAuthenticated || !primaryWallet) {
@@ -245,36 +199,10 @@ export function ConversionSellForm({
         if (parseAtomicAmount(loadedBalances.usdcAtomic) === null) {
           throw new Error('API mengembalikan saldo USDC yang tidak valid.');
         }
-        let savedSell: PendingSell | null = null;
-
-        if (pendingStorageKey) {
-          const serialized = window.localStorage.getItem(pendingStorageKey);
-          if (serialized) {
-            savedSell = parsePendingSell(serialized);
-            const savedAmountAtomic =
-              savedSell === null
-                ? null
-                : parseUsdcAmount(
-                    savedSell.amount,
-                    loadedConfig.token.decimals
-                  );
-            if (
-              !savedSell ||
-              savedAmountAtomic === null ||
-              savedAmountAtomic <= 0n
-            ) {
-              window.localStorage.removeItem(pendingStorageKey);
-              throw new Error(
-                'Data pemulihan transaksi jual tidak valid dan telah dihapus.'
-              );
-            }
-          }
-        }
 
         if (!cancelled) {
           setConfig(loadedConfig);
           setBalances(loadedBalances);
-          setPendingSell(savedSell);
         }
       } catch (loadError: unknown) {
         if (!cancelled) {
@@ -303,7 +231,7 @@ export function ConversionSellForm({
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, onSessionExpired, pendingStorageKey, walletAddress]);
+  }, [isAuthenticated, onSessionExpired, walletAddress]);
 
   const amountAtomic =
     config === null ? null : parseUsdcAmount(amount, config.token.decimals);
@@ -317,27 +245,6 @@ export function ConversionSellForm({
     amountAtomic !== null && config !== null
       ? estimateNetIdr(amountAtomic, config)
       : null;
-
-  function persistPendingSell(operation: PendingSell | null): void {
-    setPendingSell(operation);
-    if (!pendingStorageKey) {
-      return;
-    }
-    try {
-      if (operation) {
-        window.localStorage.setItem(
-          pendingStorageKey,
-          JSON.stringify(operation)
-        );
-      } else {
-        window.localStorage.removeItem(pendingStorageKey);
-      }
-    } catch (storageError: unknown) {
-      throw new Error('Data pemulihan transaksi tidak dapat disimpan.', {
-        cause: storageError
-      });
-    }
-  }
 
   async function submitAndPoll(
     token: string,
@@ -355,7 +262,7 @@ export function ConversionSellForm({
 
     if (!active.conversionId) {
       active = { ...active, conversionId: currentConversion.id };
-      persistPendingSell(active);
+      setPendingSell(active);
     }
 
     setConversion(currentConversion);
@@ -381,25 +288,18 @@ export function ConversionSellForm({
       currentConversion.status === 'COMPLETED' ||
       currentConversion.status === 'FAILED'
     ) {
-      persistPendingSell(null);
+      setPendingSell(null);
     }
   }
 
-  async function handleResumePending(): Promise<void> {
-    if (!pendingSell || processing) {
-      return;
-    }
-
-    const token = getAuthToken();
-    if (!token) {
-      setError('Sesi Dynamic tidak tersedia. Hubungkan wallet kembali.');
-      return;
-    }
-
+  async function resumePendingOperation(
+    token: string,
+    operation: PendingSell
+  ): Promise<void> {
     setProcessing(true);
     setError('');
     try {
-      await submitAndPoll(token, pendingSell);
+      await submitAndPoll(token, operation);
     } catch (resumeError: unknown) {
       if (
         resumeError instanceof CryptoPayApiError &&
@@ -417,6 +317,20 @@ export function ConversionSellForm({
     } finally {
       setProcessing(false);
     }
+  }
+
+  async function handleResumePending(): Promise<void> {
+    if (!pendingSell || processing) {
+      return;
+    }
+
+    const token = getAuthToken();
+    if (!token) {
+      setError('Sesi Dynamic tidak tersedia. Hubungkan wallet kembali.');
+      return;
+    }
+
+    await resumePendingOperation(token, pendingSell);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -496,7 +410,7 @@ export function ConversionSellForm({
         rateSnapshot: config.conversion.idrPerUsdc,
         snapshotAt: config.conversion.snapshotAt
       };
-      persistPendingSell(operation);
+      setPendingSell(operation);
       setConversion(null);
       await submitAndPoll(token, operation);
     } catch (submitError: unknown) {
