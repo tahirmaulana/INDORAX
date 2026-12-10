@@ -24,9 +24,11 @@ export interface QrisWithdrawalOptions {
   idempotencyKey: string;
   submitted: boolean;
   autoSubmit: boolean;
+  autoSubmitAttempt: number;
   canGoBack: boolean;
   onSubmitStarted: () => void;
   onCompleted: (withdrawal: CryptoPayPspRecord) => void;
+  onError: (message: string) => void;
 }
 
 export function PspWithdrawalForm({
@@ -57,6 +59,7 @@ export function PspWithdrawalForm({
   const [error, setError] = useState('');
   const formRef = useRef<HTMLFormElement | null>(null);
   const autoSubmitStarted = useRef(false);
+  const previousAutoSubmitAttempt = useRef(qris?.autoSubmitAttempt ?? 0);
   const shouldRecoverQrisWithdrawal = useRef(qris?.submitted ?? false);
   const notifiedWithdrawalId = useRef<string | null>(null);
 
@@ -81,14 +84,18 @@ export function PspWithdrawalForm({
 
     async function initialize(): Promise<void> {
       if (!isAuthenticated || !primaryWallet) {
-        setError('Hubungkan wallet Dynamic untuk menarik saldo IDR Indorax.');
+        const message = 'Hubungkan wallet Dynamic untuk menarik saldo IDR Indorax.';
+        setError(message);
+        qris?.onError(message);
         setLoading(false);
         return;
       }
 
       const token = getAuthToken();
       if (!token) {
-        setError('Sesi Dynamic tidak tersedia. Hubungkan wallet kembali.');
+        const message = 'Sesi Dynamic tidak tersedia. Hubungkan wallet kembali.';
+        setError(message);
+        qris?.onError(message);
         setLoading(false);
         return;
       }
@@ -114,6 +121,7 @@ export function PspWithdrawalForm({
             return;
           }
           setError(getErrorMessage(loadError));
+          qris?.onError(getErrorMessage(loadError));
         }
       } finally {
         if (!cancelled) {
@@ -135,9 +143,16 @@ export function PspWithdrawalForm({
     : null);
 
   useEffect(() => {
+    const retryRequested =
+      previousAutoSubmitAttempt.current !== qris?.autoSubmitAttempt;
+    if (retryRequested) {
+      previousAutoSubmitAttempt.current = qris?.autoSubmitAttempt ?? 0;
+      autoSubmitStarted.current = false;
+    }
+
     if (
       !qris?.autoSubmit ||
-      qris.submitted ||
+      (qris.submitted && !retryRequested) ||
       loading ||
       !pendingRecoveryComplete ||
       activeWithdrawal ||
@@ -155,7 +170,9 @@ export function PspWithdrawalForm({
     loading,
     pendingRecoveryComplete,
     processing,
-    qris?.autoSubmit
+    qris?.autoSubmit,
+    qris?.autoSubmitAttempt,
+    qris?.submitted
   ]);
 
   useEffect(() => {
@@ -216,6 +233,7 @@ export function PspWithdrawalForm({
           return;
         }
         setError(getErrorMessage(recoveryError));
+        qris.onError(getErrorMessage(recoveryError));
       })
       .finally(() => {
         if (!cancelled) {
@@ -282,6 +300,7 @@ export function PspWithdrawalForm({
           return;
         }
         setError(getErrorMessage(statusError));
+        qris?.onError(getErrorMessage(statusError));
       } finally {
         requestInFlight = false;
       }
@@ -325,6 +344,7 @@ export function PspWithdrawalForm({
         return;
       }
       setError(getErrorMessage(refreshError));
+      qris?.onError(getErrorMessage(refreshError));
     } finally {
       setProcessing(false);
     }
@@ -391,6 +411,7 @@ export function PspWithdrawalForm({
         setIdempotencyKey(null);
       }
       setError(getErrorMessage(submitError));
+      qris?.onError(getErrorMessage(submitError));
     } finally {
       setProcessing(false);
     }

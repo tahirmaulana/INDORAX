@@ -45,9 +45,11 @@ export interface QrisSellOptions {
   idempotencyKey: string;
   submitted: boolean;
   autoSubmit: boolean;
+  autoSubmitAttempt: number;
   onAmountChange: (amount: string) => void;
   onSubmitStarted: () => void;
   onSettled: (conversion: CryptoPayConversionRecord) => void;
+  onError: (message: string) => void;
   canGoBack: boolean;
 }
 
@@ -203,6 +205,7 @@ export function ConversionSellForm({
   const [error, setError] = useState('');
   const formRef = useRef<HTMLFormElement | null>(null);
   const autoSubmitStarted = useRef(false);
+  const previousAutoSubmitAttempt = useRef(qris?.autoSubmitAttempt ?? 0);
   const notifiedConversionId = useRef<string | null>(null);
   const shouldRecoverQrisSell = useRef(qris?.submitted ?? false);
 
@@ -213,14 +216,18 @@ export function ConversionSellForm({
 
     async function loadSellData(): Promise<void> {
       if (!isAuthenticated || !primaryWallet) {
-        setError('Hubungkan wallet Dynamic untuk menjual USDC.');
+        const message = 'Hubungkan wallet Dynamic untuk menjual USDC.';
+        setError(message);
+        qris?.onError(message);
         setLoading(false);
         return;
       }
 
       const token = getAuthToken();
       if (!token) {
-        setError('Sesi Dynamic tidak tersedia. Hubungkan wallet kembali.');
+        const message = 'Sesi Dynamic tidak tersedia. Hubungkan wallet kembali.';
+        setError(message);
+        qris?.onError(message);
         setLoading(false);
         return;
       }
@@ -326,6 +333,11 @@ export function ConversionSellForm({
               ? loadError.message
               : 'Gagal menyiapkan transaksi jual.'
           );
+          qris?.onError(
+            loadError instanceof Error
+              ? loadError.message
+              : 'Gagal menyiapkan transaksi jual.'
+          );
         }
       } finally {
         if (!cancelled) {
@@ -341,6 +353,11 @@ export function ConversionSellForm({
   }, [isAuthenticated, onSessionExpired, walletAddress]);
 
   useEffect(() => {
+    if (previousAutoSubmitAttempt.current !== qris?.autoSubmitAttempt) {
+      previousAutoSubmitAttempt.current = qris?.autoSubmitAttempt ?? 0;
+      autoSubmitStarted.current = false;
+    }
+
     if (
       !qris?.autoSubmit ||
       loading ||
@@ -353,7 +370,12 @@ export function ConversionSellForm({
 
     autoSubmitStarted.current = true;
     formRef.current.requestSubmit();
-  }, [loading, processing, qris?.autoSubmit]);
+  }, [
+    loading,
+    processing,
+    qris?.autoSubmit,
+    qris?.autoSubmitAttempt
+  ]);
 
   const amountAtomic =
     config === null ? null : parseUsdcAmount(amount, config.token.decimals);
@@ -535,6 +557,11 @@ export function ConversionSellForm({
           ? resumeError.message
           : 'Status transaksi belum dapat diperiksa.'
       );
+      qris?.onError(
+        resumeError instanceof Error
+          ? resumeError.message
+          : 'Status transaksi belum dapat diperiksa.'
+      );
     } finally {
       setProcessing(false);
     }
@@ -651,6 +678,11 @@ export function ConversionSellForm({
         return;
       }
       setError(
+        submitError instanceof Error
+          ? submitError.message
+          : 'Transaksi jual gagal diproses.'
+      );
+      qris?.onError(
         submitError instanceof Error
           ? submitError.message
           : 'Transaksi jual gagal diproses.'

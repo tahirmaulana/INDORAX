@@ -69,6 +69,9 @@ test('QRIS flow preserves its mode without persisting the transaction PIN', () =
     sellSubmitted: false,
     netProceedsIdr: 0,
     completedSellIds: [],
+    sellTransactionHashes: [
+      `0x${'a'.repeat(64)}`
+    ],
     withdrawalIdempotencyKey: '123e4567-e89b-42d3-a456-426614174002',
     withdrawalSubmitted: false,
     paymentReference,
@@ -80,5 +83,43 @@ test('QRIS flow preserves its mode without persisting the transaction PIN', () =
 
   assert.equal(restored.mode, 'ONE_BUTTON');
   assert.equal(restored.sellConfirmationRequired, false);
+  assert.deepEqual(restored.sellTransactionHashes, [
+    `0x${'a'.repeat(64)}`
+  ]);
   assert.equal('pin' in restored, false);
+});
+
+test('QRIS flow rejects malformed persisted sell transaction hashes', () => {
+  const paymentReference = '123e4567-e89b-42d3-a456-426614174000';
+  const savedFlow = {
+    version: 1,
+    stage: 'RESOLVED',
+    qr: 'signed-qr',
+    resolution: {
+      paymentIntent: {
+        id: '123e4567-e89b-42d3-a456-426614174001',
+        payee: { username: 'merchant', displayName: 'Merchant' },
+        amount: 25_000,
+        expiresAt: new Date(Date.now() + 60_000).toISOString()
+      }
+    },
+    amountInput: '25000',
+    paymentAmount: 25_000,
+    rateSnapshot: 15_000,
+    rateSnapshotAt: new Date().toISOString(),
+    tokenDecimals: 6,
+    sellTaxBps: 200,
+    sellAmount: '2.5',
+    sellIdempotencyKey: paymentReference,
+    sellSubmitted: false,
+    netProceedsIdr: 0,
+    completedSellIds: [],
+    sellTransactionHashes: ['not-a-transaction-hash'],
+    withdrawalIdempotencyKey: '123e4567-e89b-42d3-a456-426614174002',
+    withdrawalSubmitted: false,
+    paymentReference,
+    paymentSubmitted: false
+  };
+
+  assert.throws(() => parseQrisFlow(savedFlow), /flow QRIS tersimpan tidak lengkap/i);
 });

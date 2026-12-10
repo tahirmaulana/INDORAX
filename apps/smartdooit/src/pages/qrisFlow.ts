@@ -29,6 +29,7 @@ export interface QrisFlowState {
   sellSubmitted: boolean;
   netProceedsIdr: number;
   completedSellIds: string[];
+  sellTransactionHashes: string[];
   withdrawalIdempotencyKey: string;
   withdrawalSubmitted: boolean;
   paymentReference: string;
@@ -128,6 +129,13 @@ export function parseQrisFlow(value: unknown): QrisFlowState {
     record.netProceedsIdr < 0 ||
     !Array.isArray(record.completedSellIds) ||
     !record.completedSellIds.every((id) => typeof id === 'string') ||
+    (record.sellTransactionHashes !== undefined &&
+      (!Array.isArray(record.sellTransactionHashes) ||
+        !record.sellTransactionHashes.every(
+          (hash) =>
+            typeof hash === 'string' &&
+            /^0x[0-9a-f]{64}$/i.test(hash)
+        ))) ||
     !isUuid(record.withdrawalIdempotencyKey) ||
     typeof record.withdrawalSubmitted !== 'boolean' ||
     !isUuid(record.paymentReference) ||
@@ -141,6 +149,13 @@ export function parseQrisFlow(value: unknown): QrisFlowState {
   const completedSellIds = record.completedSellIds.filter(
     (id): id is string => typeof id === 'string'
   );
+  const sellTransactionHashes =
+    record.sellTransactionHashes === undefined
+      ? []
+      : record.sellTransactionHashes.filter(
+          (hash): hash is string =>
+            typeof hash === 'string' && /^0x[0-9a-f]{64}$/i.test(hash)
+        );
 
   if (
     typeof record.stage !== 'string' ||
@@ -187,6 +202,7 @@ export function parseQrisFlow(value: unknown): QrisFlowState {
     sellSubmitted: record.sellSubmitted,
     netProceedsIdr: record.netProceedsIdr,
     completedSellIds,
+    sellTransactionHashes,
     withdrawalIdempotencyKey: record.withdrawalIdempotencyKey,
     withdrawalSubmitted: record.withdrawalSubmitted,
     paymentReference: record.paymentReference,
