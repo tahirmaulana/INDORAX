@@ -362,6 +362,89 @@ export function createApp(
     }
   );
 
+  app.post(
+    '/api/protocol/cryptopay/gpn-debit/authorizations',
+    async (context) => {
+      const access = getCryptoPayAccess(context, config);
+      if ('response' in access) {
+        return access.response;
+      }
+
+      const body = await parseRequestBody(context.req.raw);
+      const authorization = body
+        ? parseQrisAuthorizationRequest(body)
+        : null;
+      if (!authorization) {
+        return context.json(
+          { error: 'The gpn-debit authorization request is invalid.' },
+          400
+        );
+      }
+
+      const xopaySession = context.req.header('X-SmartDooit-Session');
+      const providerToken = xopaySession
+        ? readSessionToken(xopaySession, config.sessionEncryptionKey)
+        : null;
+      if (!providerToken) {
+        return context.json(
+          { error: 'An active XoPay session is required. Log in again.' },
+          401
+        );
+      }
+
+      const indoraxResponse = await indoraxConnector.request(
+        '/api/protocol/cryptopay/gpn-debit/authorizations',
+        {
+          method: 'POST',
+          headers: createIndoraxHeaders(access.token, config, true),
+          body: JSON.stringify(authorization)
+        }
+      );
+      if (!indoraxResponse) {
+        return context.json(
+          { error: 'Indorax API could not be reached.' },
+          502
+        );
+      }
+      const indoraxResult = await readJson(indoraxResponse);
+      if (!indoraxResult.valid) {
+        return context.json(
+          { error: 'Indorax API returned an invalid JSON response.' },
+          502
+        );
+      }
+      if (!indoraxResponse.ok) {
+        return forwardJson(indoraxResult.value, indoraxResponse.status);
+      }
+
+      const xopayResponse = await connector.authorizeGpnDebit(
+        providerToken,
+        authorization
+      );
+      if (!xopayResponse) {
+        return context.json(
+          { error: 'XoPay API could not be reached.' },
+          502
+        );
+      }
+      const xopayResult = await readJson(xopayResponse);
+      if (!xopayResult.valid) {
+        return context.json(
+          { error: 'XoPay API returned an invalid JSON response.' },
+          502
+        );
+      }
+      if (!xopayResponse.ok) {
+        return forwardJson(xopayResult.value, xopayResponse.status);
+      }
+
+      return context.json({
+        authorizationId: authorization.authorizationId,
+        status: 'AUTHORIZED'
+      });
+    }
+  );
+
   app.get('/api/wallet/onchain', async (context) => {
     const access = getCryptoPayAccess(context, config);
     if ('response' in access) {
@@ -784,6 +867,121 @@ export function createApp(
       return proxyXopay(
         context,
         connector.getQrisPayment(providerToken, paymentReference)
+      );
+    }
+  );
+
+  app.get('/api/dasp/cryptopay/gpn-debit/card', async (context) => {
+    const providerToken = getSessionProviderToken(
+      context.req.header('Authorization'),
+      config
+    );
+    if (!providerToken) {
+      return context.json({ error: 'Session expired. Log in again.' }, 401);
+    }
+
+    return proxyXopay(context, connector.getGpnDebitCard(providerToken));
+  });
+
+  app.post('/api/dasp/cryptopay/gpn-debit/resolve', async (context) => {
+    const providerToken = getSessionProviderToken(
+      context.req.header('Authorization'),
+      config
+    );
+    if (!providerToken) {
+      return context.json({ error: 'Session expired. Log in again.' }, 401);
+    }
+
+    const body = await parseRequestBody(context.req.raw);
+    if (!body) {
+      return context.json({ error: 'Invalid JSON body.' }, 400);
+    }
+    const hasPaymentIntentId = 'paymentIntentId' in body;
+    const hasCardIdentifier = 'cardIdentifier' in body;
+    if (
+      hasPaymentIntentId !== hasCardIdentifier ||
+      (hasPaymentIntentId &&
+        (typeof body.paymentIntentId !== 'string' ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+            body.paymentIntentId
+          ) ||
+          typeof body.cardIdentifier !== 'string' ||
+          body.cardIdentifier.trim().length < 4 ||
+          body.cardIdentifier.trim().length > 512)) ||
+      (!hasPaymentIntentId && Object.keys(body).length > 0)
+    ) {
+      return context.json(
+        { error: 'The gpn-debit resolve request is invalid.' },
+        400
+      );
+    }
+
+    return proxyXopay(
+      context,
+      connector.resolveGpnDebitRequest(providerToken, body)
+    );
+  });
+
+  app.post('/api/dasp/cryptopay/gpn-debit/payments', async (context) => {
+    const providerToken = getSessionProviderToken(
+      context.req.header('Authorization'),
+      config
+    );
+    if (!providerToken) {
+      return context.json({ error: 'Session expired. Log in again.' }, 401);
+    }
+
+    const body = await parseRequestBody(context.req.raw);
+    if (
+      !body ||
+      typeof body.paymentReference !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        body.paymentReference
+      ) ||
+      typeof body.pin !== 'string' ||
+      !/^\d{8}$/.test(body.pin)
+    ) {
+      return context.json(
+        { error: 'The gpn-debit payment request is invalid.' },
+        400
+      );
+    }
+
+    return proxyXopay(
+      context,
+      connector.payGpnDebit(providerToken, {
+        paymentReference: body.paymentReference,
+        pin: body.pin
+      })
+    );
+  });
+
+  app.get(
+    '/api/dasp/cryptopay/gpn-debit/payments/:paymentReference',
+    async (context) => {
+      const providerToken = getSessionProviderToken(
+        context.req.header('Authorization'),
+        config
+      );
+      if (!providerToken) {
+        return context.json({ error: 'Session expired. Log in again.' }, 401);
+      }
+
+      const paymentReference = context.req.param('paymentReference');
+      if (
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+          paymentReference
+        )
+      ) {
+        return context.json(
+          { error: 'The payment reference is invalid.' },
+          400
+        );
+      }
+
+      return proxyXopay(
+        context,
+        connector.getGpnDebitPayment(providerToken, paymentReference)
       );
     }
   );

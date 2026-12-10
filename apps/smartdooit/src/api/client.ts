@@ -113,6 +113,28 @@ export interface CryptoPayQrisPaymentStatus {
   payee?: CryptoPayWallet;
 }
 
+export interface CryptoPayGpnDebitRequest {
+  paymentReference: string;
+  paymentIntent: CryptoPayPaymentResolution['paymentIntent'];
+  payer: {
+    username: string;
+    displayName: string;
+  };
+  card: {
+    last4: string;
+    serviceName: 'gpn-debit';
+  };
+  status: 'PENDING' | 'COMPLETED' | 'EXPIRED';
+}
+
+export interface CryptoPayGpnDebitPaymentStatus {
+  paymentReference: string;
+  status: 'PENDING' | 'COMPLETED' | 'EXPIRED' | 'NOT_FOUND';
+  transaction?: CryptoPayPaymentResult['transaction'];
+  payer?: CryptoPayWallet;
+  payee?: CryptoPayWallet;
+}
+
 export interface CryptoPayQrisAuthorization {
   authorizationId: string;
   paymentIntentId: string;
@@ -542,6 +564,21 @@ export const cryptoPayApi = {
     );
   },
 
+  async authorizeGpnDebit(
+    dynamicAccessToken: string,
+    authorization: CryptoPayQrisAuthorization
+  ): Promise<{ authorizationId: string; status: 'AUTHORIZED' }> {
+    return request(
+      '/protocol/cryptopay/gpn-debit/authorizations',
+      {
+        method: 'POST',
+        body: JSON.stringify(authorization)
+      },
+      dynamicAccessToken,
+      true
+    );
+  },
+
   resolveQr(qr: string): Promise<CryptoPayPaymentResolution> {
     return request(
       '/qr/resolve',
@@ -560,6 +597,37 @@ export const cryptoPayApi = {
         method: 'POST',
         body: JSON.stringify({ qr })
       },
+      getToken() ?? undefined
+    );
+  },
+
+  resolveGpnDebitRequest(
+    requestData: { paymentIntentId: string; cardIdentifier: string } | {}
+  ): Promise<{ request: CryptoPayGpnDebitRequest | null }> {
+    return request(
+      '/dasp/cryptopay/gpn-debit/resolve',
+      {
+        method: 'POST',
+        body: JSON.stringify(requestData)
+      },
+      getToken() ?? undefined
+    );
+  },
+
+  getGpnDebitCard(): Promise<{
+    card: {
+      id: string;
+      last4: string;
+      serviceName: 'gpn-debit';
+      status: 'ACTIVE' | 'INACTIVE';
+      registeredAt: string;
+      lastUsedAt: string | null;
+      deactivatedAt: string | null;
+    } | null;
+  }> {
+    return request(
+      '/dasp/cryptopay/gpn-debit/card',
+      {},
       getToken() ?? undefined
     );
   },
@@ -602,11 +670,35 @@ export const cryptoPayApi = {
     );
   },
 
+  payGpnDebit(
+    paymentReference: string,
+    pin: string
+  ): Promise<CryptoPayPaymentResult> {
+    return request(
+      '/dasp/cryptopay/gpn-debit/payments',
+      {
+        method: 'POST',
+        body: JSON.stringify({ paymentReference, pin })
+      },
+      getToken() ?? undefined
+    );
+  },
+
   getQrisPaymentStatus(
     paymentReference: string
   ): Promise<CryptoPayQrisPaymentStatus> {
     return request(
       `/dasp/cryptopay/qris/payments/${encodeURIComponent(paymentReference)}`,
+      {},
+      getToken() ?? undefined
+    );
+  },
+
+  getGpnDebitPaymentStatus(
+    paymentReference: string
+  ): Promise<CryptoPayGpnDebitPaymentStatus> {
+    return request(
+      `/dasp/cryptopay/gpn-debit/payments/${encodeURIComponent(paymentReference)}`,
       {},
       getToken() ?? undefined
     );

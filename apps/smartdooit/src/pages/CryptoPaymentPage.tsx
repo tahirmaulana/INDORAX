@@ -17,6 +17,7 @@ import {
 import {
   CryptoPayApiError,
   type CryptoPayConversionRecord,
+  type CryptoPayGpnDebitPaymentStatus,
   type CryptoPayPaymentResolution,
   type CryptoPayPaymentResult,
   type CryptoPayPspRecord,
@@ -101,6 +102,7 @@ function getQrisStorageKey(walletId: string): string {
 interface QrisReceipt {
   result: CryptoPayPaymentResult;
   sellTransactionHashes: string[];
+  paymentMethod: 'QRIS' | 'GPN_DEBIT';
 }
 
 function XopayQrScanner({
@@ -258,6 +260,10 @@ export function CryptoPaymentPage() {
   const [depositFlowOpen, setDepositFlowOpen] = useState(false);
   const [qrisFlow, setQrisFlow] = useState<QrisFlowState | null>(null);
   const qrisFlowRef = useRef<QrisFlowState | null>(null);
+  const [gpnDebitCardLast4, setGpnDebitCardLast4] = useState<string | null>(
+    null
+  );
+  const gpnDebitPollInFlight = useRef(false);
   const [qrisPin, setQrisPin] = useState('');
   const [qrisCheckingPayment, setQrisCheckingPayment] = useState(false);
   const recoveredPaymentReference = useRef<string | null>(null);
@@ -358,7 +364,9 @@ export function CryptoPaymentPage() {
       }
       if (current.paymentSubmitted) {
         setError(
-          'QR telah kedaluwarsa. Periksa status pembayaran sebelum melakukan tindakan lain.'
+          current.paymentMethod === 'GPN_DEBIT'
+            ? 'Tagihan telah kedaluwarsa. Periksa status pembayaran sebelum melakukan tindakan lain.'
+            : 'QR telah kedaluwarsa. Periksa status pembayaran sebelum melakukan tindakan lain.'
         );
       } else {
         updateQrisFlow((flow) => ({ ...flow, stage: 'EXPIRED' }));
@@ -493,30 +501,36 @@ export function CryptoPaymentPage() {
     }
   }
 
-  async function handleQrisQrDetected(scannedQr: string): Promise<void> {
-    setQrisCameraOpen(false);
-    setBusy(true);
-    setQrisProcessError('');
-    setError('');
-    try {
+  const startCryptoPayFlow = useCallback(
+    async (
+      result: CryptoPayPaymentResolution,
+      options: {
+        paymentMethod: 'QRIS' | 'GPN_DEBIT';
+        mode?: 'CLASSIC' | 'ONE_BUTTON';
+        qr?: string;
+        paymentReference?: string;
+        gpnDebitCardLast4?: string;
+      }
+    ): Promise<void> => {
+      if (!wallet) {
+        throw new Error('Masuk ke XoPay sebelum melanjutkan Crypto Pay.');
+      }
       const dynamicToken = getAuthToken();
       if (!dynamicToken) {
         throw new Error('Sesi Dynamic tidak tersedia. Hubungkan wallet kembali.');
       }
 
       const [
-        result,
         conversionConfig,
         pendingConversions,
         pendingWithdrawals
       ] = await Promise.all([
-        cryptoPayApi.resolveQrisQr(scannedQr),
         cryptoPayApi.getConversionConfig(dynamicToken),
         cryptoPayApi.getPendingConversions(dynamicToken),
         cryptoPayApi.getPendingPspWithdrawals(dynamicToken)
       ]);
-      if (result.paymentIntent.payee.username === wallet?.username) {
-        throw new Error('QR milik akun sendiri tidak dapat dibayar.');
+      if (result.paymentIntent.payee.username === wallet.username) {
+        throw new Error('Tagihan milik akun sendiri tidak dapat dibayar.');
       }
       if (
         pendingConversions.some(
@@ -527,7 +541,7 @@ export function CryptoPaymentPage() {
         )
       ) {
         throw new Error(
-          'Selesaikan atau pulihkan sell USDC sebelumnya sebelum memulai QRIS.'
+          'Selesaikan atau pulihkan sell USDC sebelumnya sebelum memulai pembayaran.'
         );
       }
       if (
@@ -538,7 +552,7 @@ export function CryptoPaymentPage() {
         )
       ) {
         throw new Error(
-          'Selesaikan atau pulihkan withdrawal sebelumnya sebelum memulai QRIS.'
+          'Selesaikan atau pulihkan withdrawal sebelumnya sebelum memulai pembayaran.'
         );
       }
       if (
@@ -548,16 +562,18 @@ export function CryptoPaymentPage() {
         conversionConfig.conversion.sellTaxBps < 0 ||
         conversionConfig.conversion.sellTaxBps >= 10_000
       ) {
-        throw new Error('Kurs atau pajak sell belum valid untuk QRIS.');
+        throw new Error('Kurs atau pajak sell belum valid.');
       }
 
       const fixedAmount = result.paymentIntent.amount;
       const flow: QrisFlowState = {
         version: 1,
-        mode: qrisFlowMode,
+        mode: options.mode ?? 'ONE_BUTTON',
+        paymentMethod: options.paymentMethod,
+        gpnDebitCardLast4: options.gpnDebitCardLast4 ?? null,
         sellConfirmationRequired: false,
         stage: 'RESOLVED',
-        qr: scannedQr,
+        qr: options.qr ?? '',
         resolution: result,
         amountInput: fixedAmount === null ? '' : String(fixedAmount),
         paymentAmount: fixedAmount,
@@ -573,10 +589,148 @@ export function CryptoPaymentPage() {
         sellTransactionHashes: [],
         withdrawalIdempotencyKey: window.crypto.randomUUID(),
         withdrawalSubmitted: false,
-        paymentReference: window.crypto.randomUUID(),
+        paymentReference:
+          options.paymentReference ?? window.crypto.randomUUID(),
         paymentSubmitted: false
       };
-      persistQrisFlow(flow);
+
+      try {
+        window.localStorage.setItem(
+          getQrisStorageKey(wallet.id),
+          JSON.stringify(flow)
+        );
+      } catch (storageError) {
+        throw new Error(
+          'Status flow Crypto Pay tidak dapat disimpan di browser.',
+          { cause: storageError }
+        );
+      }
+      qrisFlowRef.current = flow;
+      setQrisFlow(flow);
+    },
+    [wallet?.id, wallet?.username]
+  );
+
+  useEffect(() => {
+    if (!wallet) {
+      setGpnDebitCardLast4(null);
+      return;
+    }
+
+    let active = true;
+    void cryptoPayApi
+      .getGpnDebitCard()
+      .then(({ card }) => {
+        if (active) {
+          setGpnDebitCardLast4(
+            card?.status === 'ACTIVE' ? card.last4 : null
+          );
+        }
+      })
+      .catch((cardError: unknown) => {
+        if (active) {
+          setError(
+            `Detail CryptoPay Debit Card belum dapat dimuat: ${getErrorMessage(cardError)}`
+          );
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [wallet?.id]);
+
+  useEffect(() => {
+    if (
+      !wallet ||
+      qrisFlow ||
+      qrisFlowRef.current ||
+      qrisReceipt ||
+      resolution ||
+      busy
+    ) {
+      return;
+    }
+
+    let active = true;
+    let timeout: number | null = null;
+    const pollForGpnDebitRequest = async () => {
+      if (gpnDebitPollInFlight.current) {
+        timeout = window.setTimeout(
+          () => void pollForGpnDebitRequest(),
+          3_000
+        );
+        return;
+      }
+
+      gpnDebitPollInFlight.current = true;
+      try {
+        const { request } = await cryptoPayApi.resolveGpnDebitRequest({});
+        if (!active) {
+          return;
+        }
+        if (request?.status === 'PENDING') {
+          await startCryptoPayFlow(
+            { paymentIntent: request.paymentIntent },
+            {
+              paymentMethod: 'GPN_DEBIT',
+              paymentReference: request.paymentReference,
+              gpnDebitCardLast4: request.card.last4
+            }
+          );
+          return;
+        }
+      } catch (pollError: unknown) {
+        if (active) {
+          setError(
+            `Permintaan CryptoPay Debit Card belum dapat dimuat: ${getErrorMessage(pollError)}`
+          );
+        }
+      } finally {
+        gpnDebitPollInFlight.current = false;
+      }
+
+      if (active) {
+        timeout = window.setTimeout(
+          () => void pollForGpnDebitRequest(),
+          3_000
+        );
+      }
+    };
+
+    void pollForGpnDebitRequest();
+    return () => {
+      active = false;
+      if (timeout !== null) {
+        window.clearTimeout(timeout);
+      }
+    };
+  }, [
+    wallet?.id,
+    qrisFlow?.paymentReference,
+    qrisReceipt,
+    resolution,
+    busy,
+    startCryptoPayFlow
+  ]);
+
+  async function handleQrisQrDetected(scannedQr: string): Promise<void> {
+    setQrisCameraOpen(false);
+    setBusy(true);
+    setQrisProcessError('');
+    setError('');
+    try {
+      const dynamicToken = getAuthToken();
+      if (!dynamicToken) {
+        throw new Error('Sesi Dynamic tidak tersedia. Hubungkan wallet kembali.');
+      }
+
+      const result = await cryptoPayApi.resolveQrisQr(scannedQr);
+      await startCryptoPayFlow(result, {
+        paymentMethod: 'QRIS',
+        mode: qrisFlowMode,
+        qr: scannedQr
+      });
     } catch (resolveError: unknown) {
       setError(getErrorMessage(resolveError));
     } finally {
@@ -666,7 +820,11 @@ export function CryptoPaymentPage() {
     if (Date.now() >= Date.parse(flow.resolution.paymentIntent.expiresAt)) {
       try {
         persistQrisFlow({ ...flow, stage: 'EXPIRED', paymentAmount });
-        setError('QR sudah kedaluwarsa. Pindai QR baru untuk memulai.');
+        setError(
+          flow.paymentMethod === 'GPN_DEBIT'
+            ? 'Tagihan telah kedaluwarsa. Muat tagihan baru untuk memulai.'
+            : 'QR sudah kedaluwarsa. Pindai QR baru untuk memulai.'
+        );
       } catch (storageError) {
         setError(getErrorMessage(storageError));
       }
@@ -698,7 +856,7 @@ export function CryptoPaymentPage() {
       setBusy(true);
       setError('');
       try {
-        await cryptoPayApi.authorizeQris(dynamicToken, {
+        const authorization = {
           authorizationId: flow.paymentReference,
           paymentIntentId: flow.resolution.paymentIntent.id,
           amount: paymentAmount,
@@ -707,7 +865,15 @@ export function CryptoPaymentPage() {
           rateSnapshot: flow.rateSnapshot,
           snapshotAt: flow.rateSnapshotAt,
           walletAddress: primaryWallet.address
-        });
+        };
+        if (flow.paymentMethod === 'GPN_DEBIT') {
+          await cryptoPayApi.authorizeGpnDebit(
+            dynamicToken,
+            authorization
+          );
+        } else {
+          await cryptoPayApi.authorizeQris(dynamicToken, authorization);
+        }
       } catch (authorizationError: unknown) {
         setError(getErrorMessage(authorizationError));
         setBusy(false);
@@ -937,7 +1103,8 @@ export function CryptoPaymentPage() {
     if (flow?.mode === 'ONE_BUTTON') {
       setQrisReceipt({
         result,
-        sellTransactionHashes: flow.sellTransactionHashes
+        sellTransactionHashes: flow.sellTransactionHashes,
+        paymentMethod: flow.paymentMethod
       });
       setReceipt(null);
     } else {
@@ -976,7 +1143,9 @@ export function CryptoPaymentPage() {
   }
 
   function resultFromQrisStatus(
-    status: Awaited<ReturnType<typeof cryptoPayApi.getQrisPaymentStatus>>
+    status:
+      | Awaited<ReturnType<typeof cryptoPayApi.getQrisPaymentStatus>>
+      | CryptoPayGpnDebitPaymentStatus
   ): CryptoPayPaymentResult | null {
     if (
       status.status !== 'COMPLETED' ||
@@ -1001,19 +1170,24 @@ export function CryptoPaymentPage() {
   ): Promise<{ completed: boolean; message: string | null }> {
     setQrisCheckingPayment(true);
     try {
-      const status = await cryptoPayApi.getQrisPaymentStatus(paymentReference);
+      const flow = qrisFlowRef.current;
+      const status =
+        flow?.paymentMethod === 'GPN_DEBIT'
+          ? await cryptoPayApi.getGpnDebitPaymentStatus(paymentReference)
+          : await cryptoPayApi.getQrisPaymentStatus(paymentReference);
       const result = resultFromQrisStatus(status);
       if (result) {
         finishQrisPayment(result);
         return { completed: true, message: null };
       } else if (reportNotFound) {
-        const flow = qrisFlowRef.current;
         const intentExpired =
           flow?.paymentReference === paymentReference &&
           Date.now() >=
             Date.parse(flow.resolution.paymentIntent.expiresAt);
         const message = intentExpired
-          ? 'Pembayaran belum terkonfirmasi dan QR sudah kedaluwarsa. Periksa status kembali; dana tetap berada di saldo XoPay sampai pembayaran terkonfirmasi.'
+          ? flow?.paymentMethod === 'GPN_DEBIT'
+            ? 'Pembayaran belum terkonfirmasi dan tagihan telah kedaluwarsa. Periksa status kembali; dana tetap berada di saldo XoPay sampai pembayaran terkonfirmasi.'
+            : 'Pembayaran belum terkonfirmasi dan QR sudah kedaluwarsa. Periksa status kembali; dana tetap berada di saldo XoPay sampai pembayaran terkonfirmasi.'
           : 'Pembayaran belum tercatat. Ulangi pembayaran dengan reference yang sama untuk mencegah duplikasi.';
         reportQrisProcessError(message);
         return { completed: false, message };
@@ -1031,7 +1205,9 @@ export function CryptoPaymentPage() {
             Date.now() >=
               Date.parse(flow.resolution.paymentIntent.expiresAt);
           const message = intentExpired
-            ? 'Pembayaran belum terkonfirmasi dan QR sudah kedaluwarsa. Periksa status kembali; dana tetap berada di saldo XoPay sampai pembayaran terkonfirmasi.'
+            ? flow?.paymentMethod === 'GPN_DEBIT'
+              ? 'Pembayaran belum terkonfirmasi dan tagihan telah kedaluwarsa. Periksa status kembali; dana tetap berada di saldo XoPay sampai pembayaran terkonfirmasi.'
+              : 'Pembayaran belum terkonfirmasi dan QR sudah kedaluwarsa. Periksa status kembali; dana tetap berada di saldo XoPay sampai pembayaran terkonfirmasi.'
             : 'Pembayaran belum tercatat. Ulangi pembayaran dengan reference yang sama untuk mencegah duplikasi.';
           reportQrisProcessError(message);
           return { completed: false, message };
@@ -1065,7 +1241,9 @@ export function CryptoPaymentPage() {
           paymentSubmitted: false
         });
         setError(
-          'QR sudah kedaluwarsa. Dana hasil withdrawal tetap berada di saldo XoPay.'
+          flow.paymentMethod === 'GPN_DEBIT'
+            ? 'Tagihan telah kedaluwarsa. Dana hasil withdrawal tetap berada di saldo XoPay.'
+            : 'QR sudah kedaluwarsa. Dana hasil withdrawal tetap berada di saldo XoPay.'
         );
       } catch (storageError) {
         setError(getErrorMessage(storageError));
@@ -1086,14 +1264,20 @@ export function CryptoPaymentPage() {
     setQrisProcessError('');
     setError('');
     try {
-      const result = await cryptoPayApi.payQris(
-        flow.qr,
-        pinValue,
-        flow.paymentReference,
-        flow.resolution.paymentIntent.amount === null
-          ? flow.paymentAmount
-          : undefined
-      );
+      const result =
+        flow.paymentMethod === 'GPN_DEBIT'
+          ? await cryptoPayApi.payGpnDebit(
+              flow.paymentReference,
+              pinValue
+            )
+          : await cryptoPayApi.payQris(
+              flow.qr,
+              pinValue,
+              flow.paymentReference,
+              flow.resolution.paymentIntent.amount === null
+                ? flow.paymentAmount
+                : undefined
+            );
       finishQrisPayment(result);
     } catch (paymentError: unknown) {
       setQrisPin('');
@@ -1108,7 +1292,9 @@ export function CryptoPaymentPage() {
           return;
         }
         setError(
-          'QR sudah kedaluwarsa. Dana hasil withdrawal tetap berada di saldo XoPay.'
+          flow.paymentMethod === 'GPN_DEBIT'
+            ? 'Tagihan telah kedaluwarsa. Dana hasil withdrawal tetap berada di saldo XoPay.'
+            : 'QR sudah kedaluwarsa. Dana hasil withdrawal tetap berada di saldo XoPay.'
         );
         return;
       }
@@ -1329,7 +1515,11 @@ export function CryptoPaymentPage() {
           }}
         >
           <div className="crypto-pay-card-heading">
-            <span className="crypto-pay-step">QRIS</span>
+            <span className="crypto-pay-step">
+              {qrisFlow.paymentMethod === 'GPN_DEBIT'
+                ? 'CryptoPay Debit Card'
+                : 'QRIS'}
+            </span>
             <h2>Periksa tagihan</h2>
           </div>
           <dl>
@@ -1348,6 +1538,12 @@ export function CryptoPaymentPage() {
                 ).toLocaleString('id-ID')}
               </dd>
             </div>
+            {qrisFlow.paymentMethod === 'GPN_DEBIT' ? (
+              <div>
+                <dt>Kartu</dt>
+                <dd>•••• {qrisFlow.gpnDebitCardLast4}</dd>
+              </div>
+            ) : null}
           </dl>
           {qrisFlow.resolution.paymentIntent.amount === null ? (
             <>
@@ -1366,7 +1562,11 @@ export function CryptoPaymentPage() {
             </>
           ) : (
             <div className="crypto-pay-fixed-amount">
-              <span>Nominal QR</span>
+              <span>
+                {qrisFlow.paymentMethod === 'GPN_DEBIT'
+                  ? 'Nominal tagihan'
+                  : 'Nominal QR'}
+              </span>
               <strong>
                 {formatIdr(qrisFlow.resolution.paymentIntent.amount)}
               </strong>
@@ -1404,7 +1604,7 @@ export function CryptoPaymentPage() {
             </>
           ) : null}
           <div className="crypto-pay-fixed-amount">
-            <span>Kurs konservatif QRIS</span>
+            <span>Kurs konversi konservatif</span>
             <strong>
               1 USDC = ~ Rp{' '}
               {getQrisConservativeRate(
@@ -1433,21 +1633,23 @@ export function CryptoPaymentPage() {
                 : 'Konfirmasi dan Bayar'
               : 'Lanjut ke Jual USDC'}
           </button>
-          <button
-            type="button"
-            className="crypto-pay-secondary"
-            onClick={() => {
-              if (qrisFlow.mode === 'ONE_BUTTON') {
-                clearQrisFlow();
-                setQrisCameraOpen(true);
-              } else {
-                clearQrisFlow();
-              }
-            }}
-            disabled={busy}
-          >
-            {qrisFlow.mode === 'ONE_BUTTON' ? 'Kembali' : 'Batalkan'}
-          </button>
+          {qrisFlow.paymentMethod === 'QRIS' ? (
+            <button
+              type="button"
+              className="crypto-pay-secondary"
+              onClick={() => {
+                if (qrisFlow.mode === 'ONE_BUTTON') {
+                  clearQrisFlow();
+                  setQrisCameraOpen(true);
+                } else {
+                  clearQrisFlow();
+                }
+              }}
+              disabled={busy}
+            >
+              {qrisFlow.mode === 'ONE_BUTTON' ? 'Kembali' : 'Batalkan'}
+            </button>
+          ) : null}
         </form>
       ) : qrisFlow?.stage === 'SELL' &&
         qrisFlow.mode === 'ONE_BUTTON' ? (
@@ -1455,7 +1657,11 @@ export function CryptoPaymentPage() {
           {qrisProcessError ? (
             <div className="crypto-pay-card crypto-pay-qris-processing">
               <div className="crypto-pay-card-heading">
-                <span className="crypto-pay-step">PAY WITH QRIS</span>
+                <span className="crypto-pay-step">
+                  {qrisFlow.paymentMethod === 'GPN_DEBIT'
+                    ? 'CRYPTOPAY DEBIT CARD'
+                    : 'PAY WITH QRIS'}
+                </span>
                 <h2>Perlu melanjutkan transaksi</h2>
               </div>
               <p className="crypto-pay-error" role="alert">
@@ -1476,7 +1682,11 @@ export function CryptoPaymentPage() {
               aria-live="polite"
             >
               <span className="crypto-pay-qris-spinner" aria-hidden="true" />
-              <h2>Memproses Pay with QRIS</h2>
+              <h2>
+                {qrisFlow.paymentMethod === 'GPN_DEBIT'
+                  ? 'Memproses CryptoPay Debit Card'
+                  : 'Memproses Pay with QRIS'}
+              </h2>
               <p className="crypto-pay-note">
                 Transaksi sedang diproses dengan aman. Tetap buka halaman ini.
               </p>
@@ -1551,7 +1761,11 @@ export function CryptoPaymentPage() {
           {qrisProcessError ? (
             <div className="crypto-pay-card crypto-pay-qris-processing">
               <div className="crypto-pay-card-heading">
-                <span className="crypto-pay-step">PAY WITH QRIS</span>
+                <span className="crypto-pay-step">
+                  {qrisFlow.paymentMethod === 'GPN_DEBIT'
+                    ? 'CRYPTOPAY DEBIT CARD'
+                    : 'PAY WITH QRIS'}
+                </span>
                 <h2>Perlu melanjutkan transaksi</h2>
               </div>
               <p className="crypto-pay-error" role="alert">
@@ -1572,7 +1786,11 @@ export function CryptoPaymentPage() {
               aria-live="polite"
             >
               <span className="crypto-pay-qris-spinner" aria-hidden="true" />
-              <h2>Memproses Pay with QRIS</h2>
+              <h2>
+                {qrisFlow.paymentMethod === 'GPN_DEBIT'
+                  ? 'Memproses CryptoPay Debit Card'
+                  : 'Memproses Pay with QRIS'}
+              </h2>
               <p className="crypto-pay-note">
                 Transaksi sedang diproses dengan aman. Tetap buka halaman ini.
               </p>
@@ -1629,7 +1847,11 @@ export function CryptoPaymentPage() {
           aria-live="polite"
         >
           <span className="crypto-pay-qris-spinner" aria-hidden="true" />
-          <h2>Memproses Pay with QRIS</h2>
+          <h2>
+            {qrisFlow.paymentMethod === 'GPN_DEBIT'
+              ? 'Memproses CryptoPay Debit Card'
+              : 'Memproses Pay with QRIS'}
+          </h2>
           <p className="crypto-pay-note">
             Transaksi sedang diproses dengan aman. Tetap buka halaman ini.
           </p>
@@ -1641,7 +1863,11 @@ export function CryptoPaymentPage() {
           onSubmit={(event) => void handleQrisPayment(event)}
         >
           <div className="crypto-pay-card-heading">
-            <span className="crypto-pay-step">PAY WITH QRIS</span>
+            <span className="crypto-pay-step">
+              {qrisFlow.paymentMethod === 'GPN_DEBIT'
+                ? 'CRYPTOPAY DEBIT CARD'
+                : 'PAY WITH QRIS'}
+            </span>
             <h2>Konfirmasi pembayaran</h2>
           </div>
           <dl>
@@ -1708,7 +1934,11 @@ export function CryptoPaymentPage() {
           onSubmit={(event) => void handleQrisPayment(event)}
         >
           <div className="crypto-pay-card-heading">
-            <span className="crypto-pay-step">QRIS / PEMBAYARAN</span>
+            <span className="crypto-pay-step">
+              {qrisFlow.paymentMethod === 'GPN_DEBIT'
+                ? 'CRYPTOPAY DEBIT CARD'
+                : 'QRIS / PEMBAYARAN'}
+            </span>
             <h2>Konfirmasi pembayaran</h2>
           </div>
           <dl>
@@ -1735,8 +1965,9 @@ export function CryptoPaymentPage() {
           {Date.now() >=
           Date.parse(qrisFlow.resolution.paymentIntent.expiresAt) ? (
             <p className="crypto-pay-note" role="status">
-              QR telah kedaluwarsa. Periksa status pembayaran; dana hasil
-              withdrawal yang belum digunakan tetap berada di saldo XoPay.
+              {qrisFlow.paymentMethod === 'GPN_DEBIT'
+                ? 'Tagihan telah kedaluwarsa. Periksa status pembayaran; dana hasil withdrawal yang belum digunakan tetap berada di saldo XoPay.'
+                : 'QR telah kedaluwarsa. Periksa status pembayaran; dana hasil withdrawal yang belum digunakan tetap berada di saldo XoPay.'}
             </p>
           ) : (
             <>
@@ -1764,7 +1995,11 @@ export function CryptoPaymentPage() {
                 className="crypto-pay-primary"
                 disabled={busy || qrisCheckingPayment}
               >
-                {busy ? 'Memproses...' : 'Bayar QRIS'}
+                {busy
+                  ? 'Memproses...'
+                  : qrisFlow.paymentMethod === 'GPN_DEBIT'
+                    ? 'Bayar dengan Debit Card'
+                    : 'Bayar QRIS'}
               </button>
             </>
           )}
@@ -1789,15 +2024,25 @@ export function CryptoPaymentPage() {
               className="crypto-pay-secondary"
               onClick={clearQrisFlow}
             >
-              Akhiri QRIS
+              {qrisFlow.paymentMethod === 'GPN_DEBIT'
+                ? 'Akhiri tagihan'
+                : 'Akhiri QRIS'}
             </button>
           ) : null}
         </form>
       ) : qrisFlow?.stage === 'EXPIRED' ? (
         <div className="crypto-pay-card crypto-pay-confirmation">
           <div className="crypto-pay-card-heading">
-            <span className="crypto-pay-step">QRIS</span>
-            <h2>QR telah kedaluwarsa</h2>
+            <span className="crypto-pay-step">
+              {qrisFlow.paymentMethod === 'GPN_DEBIT'
+                ? 'CryptoPay Debit Card'
+                : 'QRIS'}
+            </span>
+            <h2>
+              {qrisFlow.paymentMethod === 'GPN_DEBIT'
+                ? 'Tagihan telah kedaluwarsa'
+                : 'QR telah kedaluwarsa'}
+            </h2>
           </div>
           <p className="crypto-pay-note">
             {qrisFlow.netProceedsIdr > 0
@@ -2072,12 +2317,14 @@ export function CryptoPaymentPage() {
                   strokeLinecap="round"
                 />
               </svg>
-              <span>Debit Card</span>
+              <span>CryptoPay Debit Card</span>
               <span
                 id="crypto-pay-debit-card-status"
                 className="crypto-pay-home-option-status"
               >
-                Segera hadir
+                {gpnDebitCardLast4
+                  ? `Terhubung **** ${gpnDebitCardLast4}`
+                  : 'Tidak ada kartu terhubung'}
               </span>
             </button>
           </div>
@@ -2103,7 +2350,11 @@ export function CryptoPaymentPage() {
               </svg>
             </div>
             <div className="crypto-pay-result-heading">
-              <span className="crypto-pay-step">PAY WITH QRIS</span>
+              <span className="crypto-pay-step">
+                {qrisReceipt.paymentMethod === 'GPN_DEBIT'
+                  ? 'CRYPTOPAY DEBIT CARD'
+                  : 'PAY WITH QRIS'}
+              </span>
               <h2 id="qris-success-title">Transaksi selesai</h2>
               <p className="crypto-pay-success">
                 Pembayaran berhasil. Anda akan kembali ke menu Crypto Pay

@@ -4,7 +4,7 @@ SmartDooit memiliki halaman Crypto Pay, kontrak adapter, API service, dan connec
 
 ## Struktur dan integrasi
 
-- `src/pages/CryptoPaymentPage.tsx` menyediakan login XoPay, pemindai QR, alur QRIS bertahap dan `Pay with QRIS`, konfirmasi pembayaran, struk, dan entry point Crypto Pay.
+- `src/pages/CryptoPaymentPage.tsx` menyediakan login XoPay, pemindai QR, alur QRIS dan CryptoPay Debit Card, konfirmasi pembayaran, pemrosesan, pemulihan status, dan struk.
 - `src/pages/ConversionBuyForm.tsx` menampilkan quote beli USDC, total IDR termasuk estimasi pajak, dan memulihkan konversi pending dari API.
 - `src/pages/ConversionSellForm.tsx` memuat quote dan saldo, meminta persetujuan transfer USDC melalui wallet Dynamic, lalu memantau settlement.
 - `src/pages/PspDepositForm.tsx` mengirim deposit IDR dari akun XoPay ke saldo Indorax dan memulihkan status pending dari API.
@@ -24,8 +24,8 @@ Aplikasi web mengimpor halaman dan metadata rute dari paket `@indoraxx/smartdooi
 
 ## Tampilan beranda Crypto Pay
 
-- Kartu utama menampilkan dua kolom: `QRIS` di kiri dan `Debit Card` di kanan. Tile `QRIS` menjalankan flow terpadu yang sebelumnya bernama `Pay with QRIS`; hanya label menu yang berubah.
-- `Debit Card` ditampilkan sebagai tile nonaktif bertanda “Segera hadir”; belum ada route pembayaran yang dijalankan dari tile tersebut.
+- Kartu utama menampilkan dua kolom: `QRIS` di kiri dan `CryptoPay Debit Card` di kanan. Tile `QRIS` menjalankan flow terpadu yang sebelumnya bernama `Pay with QRIS`; hanya label menu yang berubah.
+- `CryptoPay Debit Card` hanya menampilkan detail Tap Card aktif yang terdaftar pada XoPay dengan service identifier `gpn-debit` dan terhubung ke akun Crypto Pay. Tile ini bukan aksi pembayaran langsung. Flow pembayaran dimulai saat kartu ditap pada proses load tagihan Tap Card di XoPay.
 - Flow QRIS bertahap sebelumnya kini disisihkan dengan nama `XoPay QRIS`, dinonaktifkan, dan tidak ditampilkan dari beranda.
 - Entry point `Scan & Bayar`, `Conversions Sell`, `PSP Withdrawal`, `Conversions Buy`, dan `PSP Deposit` disembunyikan dari beranda. Implementasi flow dan route terkait tetap dipertahankan; perubahan ini tidak menghapus atau mengubah endpoint.
 
@@ -43,6 +43,11 @@ Aplikasi web mengimpor halaman dan metadata rute dari paket `@indoraxx/smartdooi
 | POST | `/api/dasp/cryptopay/qris/payments` | Membayar QRIS dengan payment reference idempoten. |
 | GET | `/api/dasp/cryptopay/qris/payments/:paymentReference` | Memulihkan status pembayaran QRIS setelah respons terputus. |
 | POST | `/api/protocol/cryptopay/qris/authorizations` | Memvalidasi sesi Dynamic dan XoPay serta konteks flow sebelum alur satu tombol dimulai. |
+| GET | `/api/dasp/cryptopay/gpn-debit/card` | Mengambil kartu aktif `gpn-debit` yang terdaftar pada sesi XoPay. |
+| POST | `/api/dasp/cryptopay/gpn-debit/resolve` | Memeriksa permintaan Tap Card `gpn-debit` yang dimuat melalui XoPay. |
+| POST | `/api/dasp/cryptopay/gpn-debit/payments` | Membayar tagihan `gpn-debit` setelah sell dan withdrawal selesai. |
+| GET | `/api/dasp/cryptopay/gpn-debit/payments/:paymentReference` | Memulihkan status pembayaran `gpn-debit` setelah respons terputus. |
+| POST | `/api/protocol/cryptopay/gpn-debit/authorizations` | Memvalidasi sesi Dynamic dan XoPay sebelum sell dimulai. |
 | GET | `/api/conversions/config` | Mengambil quote dan konfigurasi konversi dari API Indorax. |
 | POST | `/api/account/synchronize` | Menyinkronkan wallet Dynamic dengan akun Indorax. |
 | GET | `/api/wallet/onchain` | Membaca saldo on-chain wallet Dynamic. |
@@ -89,6 +94,36 @@ Pada alur PSP withdrawal, halaman menyinkronkan wallet Dynamic, mengirim nominal
 | `POST /api/dasp/cryptopay/qris/resolve` | — | `POST /api/psp/cryptopay/qris/resolve` |
 | `POST /api/dasp/cryptopay/qris/payments` | — | `POST /api/psp/cryptopay/qris/payments` |
 | `GET /api/dasp/cryptopay/qris/payments/:paymentReference` | — | `GET /api/psp/cryptopay/qris/payments/:paymentReference` |
+| `GET /api/dasp/cryptopay/gpn-debit/card` | — | `GET /api/me/tap-card/gpn-debit` |
+| `POST /api/dasp/cryptopay/gpn-debit/resolve` | — | `POST /api/psp/cryptopay/gpn-debit/resolve` |
+| `POST /api/dasp/cryptopay/gpn-debit/payments` | — | `POST /api/psp/cryptopay/gpn-debit/payments` |
+| `GET /api/dasp/cryptopay/gpn-debit/payments/:paymentReference` | — | `GET /api/psp/cryptopay/gpn-debit/payments/:paymentReference` |
+| `POST /api/protocol/cryptopay/gpn-debit/authorizations` | — | `POST /api/protocol/cryptopay/gpn-debit/authorizations` |
+
+## CryptoPay Debit Card (`gpn-debit`)
+
+The Tap Card service identifier is exactly `gpn-debit` (lowercase with a
+hyphen). XoPay determines the card service when NFC is tapped. Native cards
+continue through native Tap Card routes; a `gpn-debit` tap creates a pending
+request through XoPay's isolated `/api/psp/cryptopay/gpn-debit/resolve` route.
+The SmartDooit browser polls `/api/dasp/cryptopay/gpn-debit/resolve` with an
+empty JSON object using the payer's XoPay session and receives only that
+authenticated payer's pending request.
+
+The CryptoPay Debit Card tile is informational: it displays the active
+`gpn-debit` card details returned by `/api/dasp/cryptopay/gpn-debit/card` and
+does not initiate payment. When a pending request arrives, the Indorax
+CryptoPay page shows bill confirmation, then the processing state while sell
+and withdrawal run. It authorizes the flow through the paired protocol routes,
+then submits the PIN and payment reference to the isolated GPN payment route.
+After confirmation, the page displays the transaction receipt in a success
+modal and automatically returns to the Crypto Pay menu, matching QRIS behavior.
+The same reference is used for retries and status recovery.
+
+XoPay's merchant Tap Card screen remains open to show the loaded bill and wait
+for the payer's completed result. The GPN payment path shares XoPay's native
+Tap Card ledger-settlement helper but records its own transaction type; it
+does not replace or redirect native routes.
 
 ## Connector XoPay
 
@@ -104,6 +139,11 @@ API SmartDooit menerjemahkan route adapter ke endpoint provider berikut:
 | `POST /api/dasp/cryptopay/qris/payments` | `POST /api/psp/cryptopay/qris/payments` | QR, PIN, nominal opsional, dan payment reference UUID. |
 | `GET /api/dasp/cryptopay/qris/payments/:paymentReference` | `GET /api/psp/cryptopay/qris/payments/:paymentReference` | Status dan hasil pembayaran QRIS untuk reference tersebut. |
 | `POST /api/protocol/cryptopay/qris/authorizations` | `POST /api/protocol/cryptopay/qris/authorizations` | Validasi berurutan pada Indorax dan XoPay tanpa mengirim PIN. |
+| `GET /api/dasp/cryptopay/gpn-debit/card` | `GET /api/me/tap-card/gpn-debit` | Detail kartu `gpn-debit` aktif milik sesi XoPay. |
+| `POST /api/dasp/cryptopay/gpn-debit/resolve` | `POST /api/psp/cryptopay/gpn-debit/resolve` | Poll permintaan Tap Card yang dibuat oleh XoPay. |
+| `POST /api/dasp/cryptopay/gpn-debit/payments` | `POST /api/psp/cryptopay/gpn-debit/payments` | Payment reference dan PIN pembayar setelah withdrawal selesai. |
+| `GET /api/dasp/cryptopay/gpn-debit/payments/:paymentReference` | `GET /api/psp/cryptopay/gpn-debit/payments/:paymentReference` | Status dan hasil GPN Debit untuk pemulihan respons. |
+| `POST /api/protocol/cryptopay/gpn-debit/authorizations` | `POST /api/protocol/cryptopay/gpn-debit/authorizations` | Validasi berurutan pada Indorax dan XoPay sebelum sell. |
 
 API service membaca `XOPAY_API_BASE_URL`, lalu menambahkan path endpoint provider. Contoh base URL: `https://<host-xopay>/api`.
 
@@ -123,6 +163,7 @@ dengan konfigurasi route partner; nilainya hanya berada di backend.
 7. Logout menghapus token sesi adapter dari `sessionStorage`.
 8. Untuk sell, pengguna harus login XoPay terlebih dahulu. Setelah quote dan saldo dimuat, wallet Dynamic meminta persetujuan transfer USDC; SmartDooit kemudian meneruskan hash transaksi ke API Indorax dan memantau status settlement.
 9. Flow `Pay with QRIS` meresolve QR dengan route terisolasi, lalu menampilkan satu form berisi detail pembayaran, estimasi sell, dan PIN. Setelah konfirmasi, UI hanya menampilkan status pemrosesan sementara sell, withdrawal net hasil sell ke XoPay, dan pembayaran QR berjalan berurutan di belakang layar. Konfirmasi transaksi wallet Dynamic untuk transfer USDC tetap muncul sebagai otorisasi wallet; PIN hanya dikirim ke XoPay pada pembayaran terakhir. Setelah sukses, modal menampilkan ID pembayaran dan hash transaksi USDC lalu kembali ke menu Crypto Pay setelah 5 detik. Payment reference UUID yang sama digunakan untuk memulihkan percobaan pembayaran yang responsnya terputus. Flow QRIS lama tetap menggunakan tahapan konfirmasi yang sudah ada. Sisa saldo tetap di balance biasa XoPay; flow ini tidak membuat transaksi refund atau saldo penampung QRIS.
+10. Flow CryptoPay Debit Card menerima permintaan melalui polling route terisolasi setelah Tap Card `gpn-debit` dimuat di XoPay. Halaman menampilkan detail tagihan dan kartu, meminta konfirmasi serta PIN, mengotorisasi konteks Dynamic/XoPay sebelum sell, lalu menjalankan sell, withdrawal, dan payment berurutan. PIN hanya dikirim ke route payment XoPay, dengan payment reference yang sama untuk retry dan recovery. Success modal menampilkan hasil transaksi dan kembali otomatis ke menu setelah 5 detik.
 
 Kredensial login dan PIN diproses dalam memori lalu diteruskan ke XoPay; PIN tidak disimpan bersama flow QRIS. Status flow QRIS disimpan lokal per wallet agar tahap sell, withdrawal, atau pembayaran dapat dipulihkan setelah refresh. Token provider disimpan sebagai sesi terenkripsi dan didekripsi sementara di memori API saat request terautentikasi diteruskan.
 

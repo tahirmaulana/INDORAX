@@ -208,6 +208,125 @@ test('QRIS routes proxy resolve, payment, and recovery to the isolated XoPay pat
   ]);
 });
 
+test('gpn-debit DASP routes proxy card lookup, resolve, payment, and recovery', async () => {
+  const upstreamToken = providerToken();
+  const requests: Array<{ url: string; method: string; body: unknown }> = [];
+  const connector = createXopayConnector(config, async (input, init) => {
+    requests.push({
+      url: String(input),
+      method: init?.method ?? 'GET',
+      body: init?.body ? JSON.parse(String(init.body)) : undefined
+    });
+    return Response.json({ status: 'PENDING' });
+  });
+  const app = createApp(config, connector);
+  const session = createSessionToken(upstreamToken, encryptionKey);
+  const headers = {
+    Authorization: `Bearer ${session}`,
+    'Content-Type': 'application/json'
+  };
+  const paymentReference = '123e4567-e89b-42d3-a456-426614174000';
+  const paymentIntentId = '123e4567-e89b-42d3-a456-426614174001';
+
+  const cardResponse = await app.request(
+    '/api/dasp/cryptopay/gpn-debit/card',
+    { headers: { Authorization: `Bearer ${session}` } }
+  );
+  const resolveResponse = await app.request(
+    '/api/dasp/cryptopay/gpn-debit/resolve',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        paymentIntentId,
+        cardIdentifier: 'card-identifier'
+      })
+    }
+  );
+  const paymentResponse = await app.request(
+    '/api/dasp/cryptopay/gpn-debit/payments',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ paymentReference, pin: '87654321' })
+    }
+  );
+  const statusResponse = await app.request(
+    `/api/dasp/cryptopay/gpn-debit/payments/${paymentReference}`,
+    { headers: { Authorization: `Bearer ${session}` } }
+  );
+
+  assert.equal(cardResponse.status, 200);
+  assert.equal(resolveResponse.status, 200);
+  assert.equal(paymentResponse.status, 200);
+  assert.equal(statusResponse.status, 200);
+  assert.deepEqual(requests, [
+    {
+      url: 'https://xopay.example/api/me/tap-card/gpn-debit',
+      method: 'GET',
+      body: undefined
+    },
+    {
+      url: 'https://xopay.example/api/psp/cryptopay/gpn-debit/resolve',
+      method: 'POST',
+      body: { paymentIntentId, cardIdentifier: 'card-identifier' }
+    },
+    {
+      url: 'https://xopay.example/api/psp/cryptopay/gpn-debit/payments',
+      method: 'POST',
+      body: { paymentReference, pin: '87654321' }
+    },
+    {
+      url: `https://xopay.example/api/psp/cryptopay/gpn-debit/payments/${paymentReference}`,
+      method: 'GET',
+      body: undefined
+    }
+  ]);
+});
+
+test('gpn-debit DASP routes reject invalid identifiers and payment payloads', async () => {
+  let upstreamCalls = 0;
+  const connector = createXopayConnector(config, async () => {
+    upstreamCalls += 1;
+    return Response.json({});
+  });
+  const app = createApp(config, connector);
+  const session = createSessionToken(providerToken(), encryptionKey);
+  const headers = {
+    Authorization: `Bearer ${session}`,
+    'Content-Type': 'application/json'
+  };
+
+  const resolveResponse = await app.request(
+    '/api/dasp/cryptopay/gpn-debit/resolve',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ paymentIntentId: 'invalid' })
+    }
+  );
+  const paymentResponse = await app.request(
+    '/api/dasp/cryptopay/gpn-debit/payments',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        paymentReference: '123e4567-e89b-42d3-a456-426614174000',
+        pin: '123'
+      })
+    }
+  );
+  const statusResponse = await app.request(
+    '/api/dasp/cryptopay/gpn-debit/payments/not-a-reference',
+    { headers: { Authorization: `Bearer ${session}` } }
+  );
+
+  assert.equal(resolveResponse.status, 400);
+  assert.equal(paymentResponse.status, 400);
+  assert.equal(statusResponse.status, 400);
+  assert.equal(upstreamCalls, 0);
+});
+
 test('QRIS authorization validates Indorax then XoPay without forwarding a PIN', async () => {
   const calls: string[] = [];
   const authorization = {
@@ -253,6 +372,70 @@ test('QRIS authorization validates Indorax then XoPay without forwarding a PIN',
 
   const response = await app.request(
     '/api/protocol/cryptopay/qris/authorizations',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer dynamic-access-token',
+        'X-SmartDooit-Session': xopaySession,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(authorization)
+    }
+  );
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    authorizationId: authorization.authorizationId,
+    status: 'AUTHORIZED'
+  });
+  assert.deepEqual(calls, ['indorax', 'xopay']);
+});
+
+test('gpn-debit authorization validates Indorax then XoPay through isolated paths', async () => {
+  const calls: string[] = [];
+  const authorization = {
+    authorizationId: '123e4567-e89b-42d3-a456-426614174000',
+    paymentIntentId: '123e4567-e89b-42d3-a456-426614174001',
+    amount: 25_000,
+    payeeUsername: 'merchant',
+    expectedUsdcAmountAtomic: '25000000',
+    rateSnapshot: 15000,
+    snapshotAt: '2026-12-10T00:00:00.000Z',
+    walletAddress: '0x1234567890123456789012345678901234567890'
+  };
+  const xopayConnector = createXopayConnector(
+    config,
+    async (input, init) => {
+      calls.push('xopay');
+      assert.equal(
+        String(input),
+        'https://xopay.example/api/protocol/cryptopay/gpn-debit/authorizations'
+      );
+      assert.deepEqual(JSON.parse(String(init?.body)), authorization);
+      return Response.json({
+        authorizationId: authorization.authorizationId,
+        status: 'AUTHORIZED'
+      });
+    }
+  );
+  const indoraxConnector = {
+    async request(path: string, init: RequestInit) {
+      calls.push('indorax');
+      assert.equal(
+        path,
+        '/api/protocol/cryptopay/gpn-debit/authorizations'
+      );
+      assert.deepEqual(JSON.parse(String(init.body)), authorization);
+      return Response.json({
+        authorizationId: authorization.authorizationId,
+        status: 'AUTHORIZED'
+      });
+    }
+  };
+  const app = createApp(config, xopayConnector, indoraxConnector);
+
+  const response = await app.request(
+    '/api/protocol/cryptopay/gpn-debit/authorizations',
     {
       method: 'POST',
       headers: {
@@ -482,6 +665,21 @@ for (const [path, method, body] of [
   ],
   [
     '/api/dasp/cryptopay/qris/payments/123e4567-e89b-42d3-a456-426614174000',
+    'GET',
+    undefined
+  ],
+  ['/api/dasp/cryptopay/gpn-debit/card', 'GET', undefined],
+  ['/api/dasp/cryptopay/gpn-debit/resolve', 'POST', {}],
+  [
+    '/api/dasp/cryptopay/gpn-debit/payments',
+    'POST',
+    {
+      paymentReference: '123e4567-e89b-42d3-a456-426614174000',
+      pin: '12345678'
+    }
+  ],
+  [
+    '/api/dasp/cryptopay/gpn-debit/payments/123e4567-e89b-42d3-a456-426614174000',
     'GET',
     undefined
   ],

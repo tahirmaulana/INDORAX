@@ -14,6 +14,8 @@ export type QrisFlowStage =
 export interface QrisFlowState {
   version: 1;
   mode: 'CLASSIC' | 'ONE_BUTTON';
+  paymentMethod: 'QRIS' | 'GPN_DEBIT';
+  gpnDebitCardLast4: string | null;
   sellConfirmationRequired: boolean;
   stage: QrisFlowStage;
   qr: string;
@@ -91,9 +93,19 @@ export function parseQrisFlow(value: unknown): QrisFlowState {
       record.mode !== 'ONE_BUTTON') ||
     (record.sellConfirmationRequired !== undefined &&
       typeof record.sellConfirmationRequired !== 'boolean') ||
+    (record.paymentMethod !== undefined &&
+      record.paymentMethod !== 'QRIS' &&
+      record.paymentMethod !== 'GPN_DEBIT') ||
+    (record.gpnDebitCardLast4 !== undefined &&
+      record.gpnDebitCardLast4 !== null &&
+      (typeof record.gpnDebitCardLast4 !== 'string' ||
+        !/^[a-z0-9]{4}$/i.test(record.gpnDebitCardLast4))) ||
     !isQrisStage(record.stage) ||
     typeof record.qr !== 'string' ||
-    !record.qr ||
+    ((record.paymentMethod ?? 'QRIS') === 'QRIS' && !record.qr) ||
+    ((record.paymentMethod ?? 'QRIS') === 'GPN_DEBIT' &&
+      (typeof record.gpnDebitCardLast4 !== 'string' ||
+        !/^[a-z0-9]{4}$/i.test(record.gpnDebitCardLast4))) ||
     typeof paymentIntent.id !== 'string' ||
     typeof payee.username !== 'string' ||
     typeof payee.displayName !== 'string' ||
@@ -177,6 +189,12 @@ export function parseQrisFlow(value: unknown): QrisFlowState {
   return {
     version: 1,
     mode: record.mode === 'ONE_BUTTON' ? 'ONE_BUTTON' : 'CLASSIC',
+    paymentMethod:
+      record.paymentMethod === 'GPN_DEBIT' ? 'GPN_DEBIT' : 'QRIS',
+    gpnDebitCardLast4:
+      typeof record.gpnDebitCardLast4 === 'string'
+        ? record.gpnDebitCardLast4
+        : null,
     sellConfirmationRequired: record.sellConfirmationRequired === true,
     stage: record.stage,
     qr: record.qr,

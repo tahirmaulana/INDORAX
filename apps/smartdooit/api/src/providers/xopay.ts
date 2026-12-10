@@ -7,8 +7,17 @@ export interface PaymentProviderConnector {
     providerToken: string,
     authorization: QrisAuthorizationRequest
   ): Promise<Response | null>;
+  authorizeGpnDebit(
+    providerToken: string,
+    authorization: QrisAuthorizationRequest
+  ): Promise<Response | null>;
   resolveQr(providerToken: string, qr: string): Promise<Response | null>;
   resolveQrisQr(providerToken: string, qr: string): Promise<Response | null>;
+  getGpnDebitCard(providerToken: string): Promise<Response | null>;
+  resolveGpnDebitRequest(
+    providerToken: string,
+    request: Record<string, unknown>
+  ): Promise<Response | null>;
   pay(
     providerToken: string,
     payment: { qr: string; pin: string; amount?: number }
@@ -23,6 +32,14 @@ export interface PaymentProviderConnector {
     }
   ): Promise<Response | null>;
   getQrisPayment(
+    providerToken: string,
+    paymentReference: string
+  ): Promise<Response | null>;
+  payGpnDebit(
+    providerToken: string,
+    payment: { paymentReference: string; pin: string }
+  ): Promise<Response | null>;
+  getGpnDebitPayment(
     providerToken: string,
     paymentReference: string
   ): Promise<Response | null>;
@@ -87,6 +104,16 @@ export function createXopayConnector(
         providerToken
       );
     },
+    authorizeGpnDebit(providerToken, authorization) {
+      return request(
+        '/protocol/cryptopay/gpn-debit/authorizations',
+        {
+          method: 'POST',
+          body: JSON.stringify(authorization)
+        },
+        providerToken
+      );
+    },
     resolveQr(providerToken, qr) {
       return request(
         '/qr/resolve',
@@ -98,6 +125,20 @@ export function createXopayConnector(
       return request(
         '/psp/cryptopay/qris/resolve',
         { method: 'POST', body: JSON.stringify({ qr }) },
+        providerToken
+      );
+    },
+    getGpnDebitCard(providerToken) {
+      return request(
+        '/me/tap-card/gpn-debit',
+        { method: 'GET' },
+        providerToken
+      );
+    },
+    resolveGpnDebitRequest(providerToken, resolveRequest) {
+      return request(
+        '/psp/cryptopay/gpn-debit/resolve',
+        { method: 'POST', body: JSON.stringify(resolveRequest) },
         providerToken
       );
     },
@@ -118,6 +159,20 @@ export function createXopayConnector(
     getQrisPayment(providerToken, paymentReference) {
       return request(
         `/psp/cryptopay/qris/payments/${encodeURIComponent(paymentReference)}`,
+        { method: 'GET' },
+        providerToken
+      );
+    },
+    payGpnDebit(providerToken, payment) {
+      return request(
+        '/psp/cryptopay/gpn-debit/payments',
+        { method: 'POST', body: JSON.stringify(payment) },
+        providerToken
+      );
+    },
+    getGpnDebitPayment(providerToken, paymentReference) {
+      return request(
+        `/psp/cryptopay/gpn-debit/payments/${encodeURIComponent(paymentReference)}`,
         { method: 'GET' },
         providerToken
       );
