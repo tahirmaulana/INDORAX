@@ -1,4 +1,7 @@
-import { getAuthToken } from '@dynamic-labs/sdk-react-core';
+import {
+  getAuthToken,
+  useDynamicContext
+} from '@dynamic-labs/sdk-react-core';
 import {
   useCallback,
   useEffect,
@@ -35,6 +38,7 @@ import {
   getQrisConservativeRate,
   minimumUsdcAtomicForNetIdr,
   parseQrisFlow,
+  estimateNetIdrAtRate,
   type QrisFlowState
 } from './qrisFlow';
 
@@ -49,6 +53,45 @@ function getErrorMessage(error: unknown): string {
 function parseIdrInput(value: string): number | null {
   const amount = Number.parseInt(value.replace(/\D/g, ''), 10);
   return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+}
+
+function getQrisSellPreview(
+  flow: QrisFlowState
+): { amount: string; estimatedNetIdr: number } | null {
+  const paymentAmount =
+    flow.paymentAmount ?? parseIdrInput(flow.amountInput);
+  const conservativeRate = getQrisConservativeRate(flow.rateSnapshot);
+  if (paymentAmount === null || conservativeRate === null) {
+    return null;
+  }
+
+  const amountAtomic = minimumUsdcAtomicForNetIdr(
+    paymentAmount,
+    flow.rateSnapshot,
+    flow.sellTaxBps,
+    flow.tokenDecimals
+  );
+  if (amountAtomic === null) {
+    return null;
+  }
+
+  const estimatedNetIdr = estimateNetIdrAtRate(
+    amountAtomic,
+    conservativeRate,
+    flow.sellTaxBps,
+    flow.tokenDecimals
+  );
+  if (
+    estimatedNetIdr === null ||
+    estimatedNetIdr > BigInt(Number.MAX_SAFE_INTEGER)
+  ) {
+    return null;
+  }
+
+  return {
+    amount: formatUsdcAtomicInput(amountAtomic, flow.tokenDecimals),
+    estimatedNetIdr: Number(estimatedNetIdr)
+  };
 }
 
 function getQrisStorageKey(walletId: string): string {
@@ -184,12 +227,15 @@ function XopayQrScanner({
 }
 
 export function CryptoPaymentPage() {
+  const { primaryWallet } = useDynamicContext();
   const [wallet, setWallet] = useState<CryptoPayWallet | null>(null);
   const [restoringSession, setRestoringSession] = useState(true);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [cameraOpen, setCameraOpen] = useState(false);
   const [qrisCameraOpen, setQrisCameraOpen] = useState(false);
+  const [qrisFlowMode, setQrisFlowMode] =
+    useState<QrisFlowState['mode']>('CLASSIC');
   const [qr, setQr] = useState('');
   const [resolution, setResolution] =
     useState<CryptoPayPaymentResolution | null>(null);
@@ -485,6 +531,8 @@ export function CryptoPaymentPage() {
       const fixedAmount = result.paymentIntent.amount;
       const flow: QrisFlowState = {
         version: 1,
+        mode: qrisFlowMode,
+        sellConfirmationRequired: false,
         stage: 'RESOLVED',
         qr: scannedQr,
         resolution: result,
@@ -524,10 +572,14 @@ export function CryptoPaymentPage() {
     setError('');
   }
 
-  function handleStartQrisSell(): void {
+  async function handleStartQrisSell(): Promise<void> {
     const flow = qrisFlowRef.current;
     if (!flow) {
       setError('Flow QRIS tidak tersedia. Pindai QR kembali.');
+      return;
+    }
+    if (flow.mode === 'ONE_BUTTON' && !/^\d{8}$/.test(qrisPin)) {
+      setError('PIN transaksi harus terdiri dari 8 digit.');
       return;
     }
 
@@ -562,6 +614,33 @@ export function CryptoPaymentPage() {
     const initialAmount =
       flow.sellAmount ||
       formatUsdcAtomicInput(minAmountAtomic, flow.tokenDecimals);
+    if (flow.mode === 'ONE_BUTTON') {
+      const dynamicToken = getAuthToken();
+      if (!dynamicToken || !primaryWallet?.address) {
+        setError('Hubungkan wallet Dynamic untuk melanjutkan Pay with QRIS.');
+        return;
+      }
+
+      setBusy(true);
+      setError('');
+      try {
+        await cryptoPayApi.authorizeQris(dynamicToken, {
+          authorizationId: flow.paymentReference,
+          paymentIntentId: flow.resolution.paymentIntent.id,
+          amount: paymentAmount,
+          payeeUsername: flow.resolution.paymentIntent.payee.username,
+          expectedUsdcAmountAtomic: minAmountAtomic.toString(),
+          rateSnapshot: flow.rateSnapshot,
+          snapshotAt: flow.rateSnapshotAt,
+          walletAddress: primaryWallet.address
+        });
+      } catch (authorizationError: unknown) {
+        setError(getErrorMessage(authorizationError));
+        setBusy(false);
+        return;
+      }
+    }
+
     try {
       persistQrisFlow({
         ...flow,
@@ -574,6 +653,10 @@ export function CryptoPaymentPage() {
       setError('');
     } catch (storageError) {
       setError(getErrorMessage(storageError));
+    } finally {
+      if (flow.mode === 'ONE_BUTTON') {
+        setBusy(false);
+      }
     }
   }
 
@@ -588,6 +671,7 @@ export function CryptoPaymentPage() {
     if (conversion.status === 'FAILED') {
       updateQrisFlow((current) => ({
         ...current,
+        sellConfirmationRequired: true,
         sellAmount: '',
         sellIdempotencyKey: window.crypto.randomUUID(),
         sellSubmitted: false
@@ -630,6 +714,7 @@ export function CryptoPaymentPage() {
       updateQrisFlow((current) => ({
         ...current,
         stage: 'WITHDRAWAL',
+        sellConfirmationRequired: false,
         netProceedsIdr: totalNetIdr,
         completedSellIds
       }));
@@ -653,6 +738,7 @@ export function CryptoPaymentPage() {
     updateQrisFlow((current) => ({
       ...current,
       stage: 'SELL',
+      sellConfirmationRequired: true,
       netProceedsIdr: totalNetIdr,
       completedSellIds,
       sellAmount: formatUsdcAtomicInput(
@@ -715,7 +801,16 @@ export function CryptoPaymentPage() {
       stage: 'PAYMENT'
     }));
     setError('');
-    setQrisPin('');
+    if (flow.mode === 'ONE_BUTTON') {
+      if (/^\d{8}$/.test(qrisPin)) {
+        void processQrisPayment(qrisPin);
+      } else {
+        setQrisPin('');
+        setError('Masukkan kembali PIN untuk menyelesaikan pembayaran QRIS.');
+      }
+    } else {
+      setQrisPin('');
+    }
     const sessionToken = cryptoPayApi.getSessionToken();
     if (sessionToken) {
       void cryptoPayApi
@@ -835,14 +930,13 @@ export function CryptoPaymentPage() {
     }
   }
 
-  async function handleQrisPayment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function processQrisPayment(pinValue: string): Promise<void> {
     const flow = qrisFlowRef.current;
     if (!flow || flow.paymentAmount === null) {
       setError('Data pembayaran QRIS belum lengkap.');
       return;
     }
-    if (!/^\d{8}$/.test(qrisPin)) {
+    if (!/^\d{8}$/.test(pinValue)) {
       setError('PIN transaksi harus terdiri dari 8 digit.');
       return;
     }
@@ -876,7 +970,7 @@ export function CryptoPaymentPage() {
     try {
       const result = await cryptoPayApi.payQris(
         flow.qr,
-        qrisPin,
+        pinValue,
         flow.paymentReference,
         flow.resolution.paymentIntent.amount === null
           ? flow.paymentAmount
@@ -913,6 +1007,11 @@ export function CryptoPaymentPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function handleQrisPayment(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    void processQrisPayment(qrisPin);
   }
 
   async function handlePay(event: FormEvent<HTMLFormElement>) {
@@ -1019,6 +1118,11 @@ export function CryptoPaymentPage() {
     );
   }
 
+  const qrisSellPreview =
+    qrisFlow?.stage === 'RESOLVED'
+      ? getQrisSellPreview(qrisFlow)
+      : null;
+
   return (
     <section className="crypto-pay-page">
       <header className="crypto-pay-header">
@@ -1103,7 +1207,7 @@ export function CryptoPaymentPage() {
           className="crypto-pay-card crypto-pay-confirmation"
           onSubmit={(event) => {
             event.preventDefault();
-            handleStartQrisSell();
+            void handleStartQrisSell();
           }}
         >
           <div className="crypto-pay-card-heading">
@@ -1150,6 +1254,37 @@ export function CryptoPaymentPage() {
               </strong>
             </div>
           )}
+          {qrisFlow.mode === 'ONE_BUTTON' ? (
+            <>
+              <div className="crypto-pay-fixed-amount">
+                <span>Jumlah USDC</span>
+                <strong>{qrisSellPreview?.amount ?? '—'} USDC</strong>
+              </div>
+              <div className="crypto-pay-fixed-amount">
+                <span>Estimasi diterima</span>
+                <strong>
+                  {qrisSellPreview
+                    ? formatIdr(qrisSellPreview.estimatedNetIdr)
+                    : '—'}
+                </strong>
+              </div>
+              <label htmlFor="qris-pin">PIN transaksi</label>
+              <input
+                id="qris-pin"
+                type="password"
+                inputMode="numeric"
+                autoComplete="current-password"
+                maxLength={8}
+                required
+                value={qrisPin}
+                onChange={(event) =>
+                  setQrisPin(
+                    event.target.value.replace(/\D/g, '').slice(0, 8)
+                  )
+                }
+              />
+            </>
+          ) : null}
           <div className="crypto-pay-fixed-amount">
             <span>Kurs konservatif QRIS</span>
             <strong>
@@ -1168,20 +1303,28 @@ export function CryptoPaymentPage() {
             className="crypto-pay-primary"
             disabled={
               busy ||
+              (qrisFlow.mode === 'ONE_BUTTON' && !qrisSellPreview) ||
               qrisFlow.paymentAmount === null ||
               Date.now() >=
                 Date.parse(qrisFlow.resolution.paymentIntent.expiresAt)
             }
           >
-            Lanjut ke Jual USDC
+            {qrisFlow.mode === 'ONE_BUTTON' ? 'Bayar QRIS' : 'Lanjut ke Jual USDC'}
           </button>
           <button
             type="button"
             className="crypto-pay-secondary"
-            onClick={clearQrisFlow}
+            onClick={() => {
+              if (qrisFlow.mode === 'ONE_BUTTON') {
+                clearQrisFlow();
+                setQrisCameraOpen(true);
+              } else {
+                clearQrisFlow();
+              }
+            }}
             disabled={busy}
           >
-            Batalkan
+            {qrisFlow.mode === 'ONE_BUTTON' ? 'Kembali' : 'Batalkan'}
           </button>
         </form>
       ) : qrisFlow?.stage === 'SELL' ? (
@@ -1199,6 +1342,9 @@ export function CryptoPaymentPage() {
             initialAmount: qrisFlow.sellAmount,
             idempotencyKey: qrisFlow.sellIdempotencyKey,
             submitted: qrisFlow.sellSubmitted,
+            autoSubmit:
+              qrisFlow.mode === 'ONE_BUTTON' &&
+              !qrisFlow.sellConfirmationRequired,
             onAmountChange: (amount) =>
               updateQrisFlow((current) => ({
                 ...current,
@@ -1219,6 +1365,7 @@ export function CryptoPaymentPage() {
             amount: qrisFlow.netProceedsIdr,
             idempotencyKey: qrisFlow.withdrawalIdempotencyKey,
             submitted: qrisFlow.withdrawalSubmitted,
+            autoSubmit: qrisFlow.mode === 'ONE_BUTTON',
             canGoBack: false,
             onSubmitStarted: handleQrisWithdrawalSubmitStarted,
             onCompleted: handleQrisWithdrawalCompleted
@@ -1556,8 +1703,8 @@ export function CryptoPaymentPage() {
             {formatIdr(wallet.balance)}
           </strong>
           <p className="crypto-pay-note">
-            Pilih QRIS untuk membayar tagihan QRIS dengan USDC, atau Scan &amp;
-            Bayar untuk pembayaran menggunakan saldo XoPay.
+            Pilih Pay with QRIS untuk proses terpadu atau QRIS untuk alur
+            bertahap dengan USDC. Scan &amp; Bayar menggunakan saldo XoPay.
           </p>
           <button
             type="button"
@@ -1565,6 +1712,19 @@ export function CryptoPaymentPage() {
             disabled={busy}
             onClick={() => {
               setError('');
+              setQrisFlowMode('ONE_BUTTON');
+              setQrisCameraOpen(true);
+            }}
+          >
+            <span>Pay with QRIS</span>
+          </button>
+          <button
+            type="button"
+            className="crypto-pay-primary"
+            disabled={busy}
+            onClick={() => {
+              setError('');
+              setQrisFlowMode('CLASSIC');
               setQrisCameraOpen(true);
             }}
           >

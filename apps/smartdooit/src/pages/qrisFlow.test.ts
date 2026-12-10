@@ -3,7 +3,8 @@ import test from 'node:test';
 import {
   estimateNetIdrAtRate,
   getQrisConservativeRate,
-  minimumUsdcAtomicForNetIdr
+  minimumUsdcAtomicForNetIdr,
+  parseQrisFlow
 } from './qrisFlow';
 
 test('QRIS conservative rate applies a 1 percent haircut', () => {
@@ -39,4 +40,45 @@ test('QRIS rate and tax inputs reject invalid values', () => {
   assert.equal(getQrisConservativeRate(Number.MAX_SAFE_INTEGER + 1), null);
   assert.equal(estimateNetIdrAtRate(1n, 9_900, 10_001, 6), null);
   assert.equal(minimumUsdcAtomicForNetIdr(1, 10_000, 10_000, 6), null);
+});
+
+test('QRIS flow preserves its mode without persisting the transaction PIN', () => {
+  const paymentReference = '123e4567-e89b-42d3-a456-426614174000';
+  const savedFlow = {
+    version: 1,
+    mode: 'ONE_BUTTON',
+    sellConfirmationRequired: false,
+    stage: 'RESOLVED',
+    qr: 'signed-qr',
+    resolution: {
+      paymentIntent: {
+        id: '123e4567-e89b-42d3-a456-426614174001',
+        payee: { username: 'merchant', displayName: 'Merchant' },
+        amount: 25_000,
+        expiresAt: new Date(Date.now() + 60_000).toISOString()
+      }
+    },
+    amountInput: '25000',
+    paymentAmount: 25_000,
+    rateSnapshot: 15_000,
+    rateSnapshotAt: new Date().toISOString(),
+    tokenDecimals: 6,
+    sellTaxBps: 200,
+    sellAmount: '2.5',
+    sellIdempotencyKey: paymentReference,
+    sellSubmitted: false,
+    netProceedsIdr: 0,
+    completedSellIds: [],
+    withdrawalIdempotencyKey: '123e4567-e89b-42d3-a456-426614174002',
+    withdrawalSubmitted: false,
+    paymentReference,
+    paymentSubmitted: false,
+    pin: '12345678'
+  };
+
+  const restored = parseQrisFlow(savedFlow);
+
+  assert.equal(restored.mode, 'ONE_BUTTON');
+  assert.equal(restored.sellConfirmationRequired, false);
+  assert.equal('pin' in restored, false);
 });

@@ -23,6 +23,7 @@ export interface QrisWithdrawalOptions {
   amount: number;
   idempotencyKey: string;
   submitted: boolean;
+  autoSubmit: boolean;
   canGoBack: boolean;
   onSubmitStarted: () => void;
   onCompleted: (withdrawal: CryptoPayPspRecord) => void;
@@ -54,6 +55,8 @@ export function PspWithdrawalForm({
     useState(false);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState('');
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const autoSubmitStarted = useRef(false);
   const shouldRecoverQrisWithdrawal = useRef(qris?.submitted ?? false);
   const notifiedWithdrawalId = useRef<string | null>(null);
 
@@ -130,6 +133,30 @@ export function PspWithdrawalForm({
   ) ?? (withdrawal && isPspWithdrawalActive(withdrawal)
     ? withdrawal
     : null);
+
+  useEffect(() => {
+    if (
+      !qris?.autoSubmit ||
+      qris.submitted ||
+      loading ||
+      !pendingRecoveryComplete ||
+      activeWithdrawal ||
+      processing ||
+      autoSubmitStarted.current ||
+      !formRef.current
+    ) {
+      return;
+    }
+
+    autoSubmitStarted.current = true;
+    formRef.current.requestSubmit();
+  }, [
+    activeWithdrawal,
+    loading,
+    pendingRecoveryComplete,
+    processing,
+    qris?.autoSubmit
+  ]);
 
   useEffect(() => {
     if (
@@ -440,6 +467,7 @@ export function PspWithdrawalForm({
             </p>
           ) : null}
           <form
+            ref={formRef}
             className="crypto-pay-sell-form"
             onSubmit={(event) => void handleSubmit(event)}
           >

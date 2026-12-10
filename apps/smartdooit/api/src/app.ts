@@ -4,6 +4,7 @@ import { Hono, type Context } from 'hono';
 import type { SmartDooitApiConfig } from './config.js';
 import {
   createXopayConnector,
+  type QrisAuthorizationRequest,
   type PaymentProviderConnector
 } from './providers/xopay.js';
 import {
@@ -70,6 +71,48 @@ function getDynamicAccessToken(
   authorization: string | undefined
 ): string | null {
   return /^Bearer\s+([^\s]+)$/i.exec(authorization ?? '')?.[1] ?? null;
+}
+
+function parseQrisAuthorizationRequest(
+  body: JsonObject
+): QrisAuthorizationRequest | null {
+  if (
+    typeof body.authorizationId !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      body.authorizationId
+    ) ||
+    typeof body.paymentIntentId !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      body.paymentIntentId
+    ) ||
+    typeof body.amount !== 'number' ||
+    !Number.isSafeInteger(body.amount) ||
+    body.amount <= 0 ||
+    typeof body.payeeUsername !== 'string' ||
+    !/^[a-z0-9_]{3,32}$/i.test(body.payeeUsername) ||
+    typeof body.expectedUsdcAmountAtomic !== 'string' ||
+    !/^[1-9]\d*$/.test(body.expectedUsdcAmountAtomic) ||
+    typeof body.rateSnapshot !== 'number' ||
+    !Number.isSafeInteger(body.rateSnapshot) ||
+    body.rateSnapshot <= 0 ||
+    typeof body.snapshotAt !== 'string' ||
+    !Number.isFinite(Date.parse(body.snapshotAt)) ||
+    typeof body.walletAddress !== 'string' ||
+    !/^0x[0-9a-f]{40}$/i.test(body.walletAddress)
+  ) {
+    return null;
+  }
+
+  return {
+    authorizationId: body.authorizationId,
+    paymentIntentId: body.paymentIntentId,
+    amount: body.amount,
+    payeeUsername: body.payeeUsername,
+    expectedUsdcAmountAtomic: body.expectedUsdcAmountAtomic,
+    rateSnapshot: body.rateSnapshot,
+    snapshotAt: body.snapshotAt,
+    walletAddress: body.walletAddress
+  };
 }
 
 function getCryptoPayAccess(
@@ -235,6 +278,89 @@ export function createApp(
       })
     );
   });
+
+  app.post(
+    '/api/protocol/cryptopay/qris/authorizations',
+    async (context) => {
+      const access = getCryptoPayAccess(context, config);
+      if ('response' in access) {
+        return access.response;
+      }
+
+      const body = await parseRequestBody(context.req.raw);
+      const authorization = body
+        ? parseQrisAuthorizationRequest(body)
+        : null;
+      if (!authorization) {
+        return context.json(
+          { error: 'The QRIS authorization request is invalid.' },
+          400
+        );
+      }
+
+      const xopaySession = context.req.header('X-SmartDooit-Session');
+      const providerToken = xopaySession
+        ? readSessionToken(xopaySession, config.sessionEncryptionKey)
+        : null;
+      if (!providerToken) {
+        return context.json(
+          { error: 'An active XoPay session is required. Log in again.' },
+          401
+        );
+      }
+
+      const indoraxResponse = await indoraxConnector.request(
+        '/api/protocol/cryptopay/qris/authorizations',
+        {
+          method: 'POST',
+          headers: createIndoraxHeaders(access.token, config, true),
+          body: JSON.stringify(authorization)
+        }
+      );
+      if (!indoraxResponse) {
+        return context.json(
+          { error: 'Indorax API could not be reached.' },
+          502
+        );
+      }
+      const indoraxResult = await readJson(indoraxResponse);
+      if (!indoraxResult.valid) {
+        return context.json(
+          { error: 'Indorax API returned an invalid JSON response.' },
+          502
+        );
+      }
+      if (!indoraxResponse.ok) {
+        return forwardJson(indoraxResult.value, indoraxResponse.status);
+      }
+
+      const xopayResponse = await connector.authorizeQris(
+        providerToken,
+        authorization
+      );
+      if (!xopayResponse) {
+        return context.json(
+          { error: 'XoPay API could not be reached.' },
+          502
+        );
+      }
+      const xopayResult = await readJson(xopayResponse);
+      if (!xopayResult.valid) {
+        return context.json(
+          { error: 'XoPay API returned an invalid JSON response.' },
+          502
+        );
+      }
+      if (!xopayResponse.ok) {
+        return forwardJson(xopayResult.value, xopayResponse.status);
+      }
+
+      return context.json({
+        authorizationId: authorization.authorizationId,
+        status: 'AUTHORIZED'
+      });
+    }
+  );
 
   app.get('/api/wallet/onchain', async (context) => {
     const access = getCryptoPayAccess(context, config);

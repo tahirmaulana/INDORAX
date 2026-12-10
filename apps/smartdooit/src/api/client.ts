@@ -113,6 +113,17 @@ export interface CryptoPayQrisPaymentStatus {
   payee?: CryptoPayWallet;
 }
 
+export interface CryptoPayQrisAuthorization {
+  authorizationId: string;
+  paymentIntentId: string;
+  amount: number;
+  payeeUsername: string;
+  expectedUsdcAmountAtomic: string;
+  rateSnapshot: number;
+  snapshotAt: string;
+  walletAddress: string;
+}
+
 interface ApiResponseError {
   error?: unknown;
 }
@@ -514,6 +525,21 @@ export const cryptoPayApi = {
       true
     );
     return result.withdrawal;
+  },
+
+  async authorizeQris(
+    dynamicAccessToken: string,
+    authorization: CryptoPayQrisAuthorization
+  ): Promise<{ authorizationId: string; status: 'AUTHORIZED' }> {
+    return request(
+      '/protocol/cryptopay/qris/authorizations',
+      {
+        method: 'POST',
+        body: JSON.stringify(authorization)
+      },
+      dynamicAccessToken,
+      true
+    );
   },
 
   resolveQr(qr: string): Promise<CryptoPayPaymentResolution> {

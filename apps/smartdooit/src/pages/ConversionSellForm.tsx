@@ -44,6 +44,7 @@ export interface QrisSellOptions {
   initialAmount: string;
   idempotencyKey: string;
   submitted: boolean;
+  autoSubmit: boolean;
   onAmountChange: (amount: string) => void;
   onSubmitStarted: () => void;
   onSettled: (conversion: CryptoPayConversionRecord) => void;
@@ -200,6 +201,8 @@ export function ConversionSellForm({
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState('');
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const autoSubmitStarted = useRef(false);
   const notifiedConversionId = useRef<string | null>(null);
   const shouldRecoverQrisSell = useRef(qris?.submitted ?? false);
 
@@ -336,6 +339,21 @@ export function ConversionSellForm({
       cancelled = true;
     };
   }, [isAuthenticated, onSessionExpired, walletAddress]);
+
+  useEffect(() => {
+    if (
+      !qris?.autoSubmit ||
+      loading ||
+      processing ||
+      autoSubmitStarted.current ||
+      !formRef.current
+    ) {
+      return;
+    }
+
+    autoSubmitStarted.current = true;
+    formRef.current.requestSubmit();
+  }, [loading, processing, qris?.autoSubmit]);
 
   const amountAtomic =
     config === null ? null : parseUsdcAmount(amount, config.token.decimals);
@@ -721,7 +739,11 @@ export function ConversionSellForm({
           {error ? (
             <p className="crypto-pay-error" role="alert">{error}</p>
           ) : null}
-          <form className="crypto-pay-sell-form" onSubmit={handleSubmit}>
+          <form
+            ref={formRef}
+            className="crypto-pay-sell-form"
+            onSubmit={handleSubmit}
+          >
             <p className="crypto-pay-note">
               Wallet: {primaryWallet?.address ?? 'Belum terhubung'}
             </p>

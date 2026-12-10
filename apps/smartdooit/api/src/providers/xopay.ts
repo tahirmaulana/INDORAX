@@ -3,6 +3,10 @@ import type { SmartDooitApiConfig } from '../config.js';
 export interface PaymentProviderConnector {
   login(username: string, password: string): Promise<Response | null>;
   getWallet(providerToken: string): Promise<Response | null>;
+  authorizeQris(
+    providerToken: string,
+    authorization: QrisAuthorizationRequest
+  ): Promise<Response | null>;
   resolveQr(providerToken: string, qr: string): Promise<Response | null>;
   resolveQrisQr(providerToken: string, qr: string): Promise<Response | null>;
   pay(
@@ -22,6 +26,17 @@ export interface PaymentProviderConnector {
     providerToken: string,
     paymentReference: string
   ): Promise<Response | null>;
+}
+
+export interface QrisAuthorizationRequest {
+  authorizationId: string;
+  paymentIntentId: string;
+  amount: number;
+  payeeUsername: string;
+  expectedUsdcAmountAtomic: string;
+  rateSnapshot: number;
+  snapshotAt: string;
+  walletAddress: string;
 }
 
 export function createXopayConnector(
@@ -61,6 +76,16 @@ export function createXopayConnector(
     },
     getWallet(providerToken) {
       return request('/me', { method: 'GET' }, providerToken);
+    },
+    authorizeQris(providerToken, authorization) {
+      return request(
+        '/protocol/cryptopay/qris/authorizations',
+        {
+          method: 'POST',
+          body: JSON.stringify(authorization)
+        },
+        providerToken
+      );
     },
     resolveQr(providerToken, qr) {
       return request(

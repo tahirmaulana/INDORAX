@@ -208,6 +208,70 @@ test('QRIS routes proxy resolve, payment, and recovery to the isolated XoPay pat
   ]);
 });
 
+test('QRIS authorization validates Indorax then XoPay without forwarding a PIN', async () => {
+  const calls: string[] = [];
+  const authorization = {
+    authorizationId: '123e4567-e89b-42d3-a456-426614174000',
+    paymentIntentId: '123e4567-e89b-42d3-a456-426614174001',
+    amount: 25_000,
+    payeeUsername: 'merchant',
+    expectedUsdcAmountAtomic: '25000000',
+    rateSnapshot: 15000,
+    snapshotAt: '2026-12-10T00:00:00.000Z',
+    walletAddress: '0x1234567890123456789012345678901234567890'
+  };
+  const xopayConnector = createXopayConnector(
+    config,
+    async (input, init) => {
+      calls.push('xopay');
+      assert.equal(
+        String(input),
+        'https://xopay.example/api/protocol/cryptopay/qris/authorizations'
+      );
+      assert.deepEqual(JSON.parse(String(init?.body)), authorization);
+      return Response.json({
+        authorizationId: authorization.authorizationId,
+        status: 'AUTHORIZED'
+      });
+    }
+  );
+  const indoraxConnector = {
+    async request(path: string, init: RequestInit) {
+      calls.push('indorax');
+      assert.equal(
+        path,
+        '/api/protocol/cryptopay/qris/authorizations'
+      );
+      assert.deepEqual(JSON.parse(String(init.body)), authorization);
+      return Response.json({
+        authorizationId: authorization.authorizationId,
+        status: 'AUTHORIZED'
+      });
+    }
+  };
+  const app = createApp(config, xopayConnector, indoraxConnector);
+
+  const response = await app.request(
+    '/api/protocol/cryptopay/qris/authorizations',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer dynamic-access-token',
+        'X-SmartDooit-Session': xopaySession,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(authorization)
+    }
+  );
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    authorizationId: authorization.authorizationId,
+    status: 'AUTHORIZED'
+  });
+  assert.deepEqual(calls, ['indorax', 'xopay']);
+});
+
 test('requires a valid SmartDooit session before forwarding protected calls', async () => {
   let requestCount = 0;
   const connector = createXopayConnector(config, async () => {

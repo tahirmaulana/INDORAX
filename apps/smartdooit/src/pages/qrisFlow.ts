@@ -13,6 +13,8 @@ export type QrisFlowStage =
 
 export interface QrisFlowState {
   version: 1;
+  mode: 'CLASSIC' | 'ONE_BUTTON';
+  sellConfirmationRequired: boolean;
   stage: QrisFlowStage;
   qr: string;
   resolution: CryptoPayPaymentResolution;
@@ -83,6 +85,11 @@ export function parseQrisFlow(value: unknown): QrisFlowState {
 
   if (
     record.version !== 1 ||
+    (record.mode !== undefined &&
+      record.mode !== 'CLASSIC' &&
+      record.mode !== 'ONE_BUTTON') ||
+    (record.sellConfirmationRequired !== undefined &&
+      typeof record.sellConfirmationRequired !== 'boolean') ||
     !isQrisStage(record.stage) ||
     typeof record.qr !== 'string' ||
     !record.qr ||
@@ -154,6 +161,8 @@ export function parseQrisFlow(value: unknown): QrisFlowState {
 
   return {
     version: 1,
+    mode: record.mode === 'ONE_BUTTON' ? 'ONE_BUTTON' : 'CLASSIC',
+    sellConfirmationRequired: record.sellConfirmationRequired === true,
     stage: record.stage,
     qr: record.qr,
     resolution: {

@@ -4,7 +4,7 @@ SmartDooit memiliki halaman Crypto Pay, kontrak adapter, API service, dan connec
 
 ## Struktur dan integrasi
 
-- `src/pages/CryptoPaymentPage.tsx` menyediakan login XoPay, pemindai QR, QRIS, konfirmasi pembayaran, struk, dan entry point Crypto Pay.
+- `src/pages/CryptoPaymentPage.tsx` menyediakan login XoPay, pemindai QR, alur QRIS bertahap dan `Pay with QRIS`, konfirmasi pembayaran, struk, dan entry point Crypto Pay.
 - `src/pages/ConversionBuyForm.tsx` menampilkan quote beli USDC, total IDR termasuk estimasi pajak, dan memulihkan konversi pending dari API.
 - `src/pages/ConversionSellForm.tsx` memuat quote dan saldo, meminta persetujuan transfer USDC melalui wallet Dynamic, lalu memantau settlement.
 - `src/pages/PspDepositForm.tsx` mengirim deposit IDR dari akun XoPay ke saldo Indorax dan memulihkan status pending dari API.
@@ -35,6 +35,7 @@ Aplikasi web mengimpor halaman dan metadata rute dari paket `@indoraxx/smartdooi
 | POST | `/api/dasp/cryptopay/qris/resolve` | Meresolve QRIS menggunakan sesi XoPay. |
 | POST | `/api/dasp/cryptopay/qris/payments` | Membayar QRIS dengan payment reference idempoten. |
 | GET | `/api/dasp/cryptopay/qris/payments/:paymentReference` | Memulihkan status pembayaran QRIS setelah respons terputus. |
+| POST | `/api/protocol/cryptopay/qris/authorizations` | Memvalidasi sesi Dynamic dan XoPay serta konteks flow sebelum alur satu tombol dimulai. |
 | GET | `/api/conversions/config` | Mengambil quote dan konfigurasi konversi dari API Indorax. |
 | POST | `/api/account/synchronize` | Menyinkronkan wallet Dynamic dengan akun Indorax. |
 | GET | `/api/wallet/onchain` | Membaca saldo on-chain wallet Dynamic. |
@@ -95,6 +96,7 @@ API SmartDooit menerjemahkan route adapter ke endpoint provider berikut:
 | `POST /api/dasp/cryptopay/qris/resolve` | `POST /api/psp/cryptopay/qris/resolve` | Payload QRIS; respons payment intent QRIS. |
 | `POST /api/dasp/cryptopay/qris/payments` | `POST /api/psp/cryptopay/qris/payments` | QR, PIN, nominal opsional, dan payment reference UUID. |
 | `GET /api/dasp/cryptopay/qris/payments/:paymentReference` | `GET /api/psp/cryptopay/qris/payments/:paymentReference` | Status dan hasil pembayaran QRIS untuk reference tersebut. |
+| `POST /api/protocol/cryptopay/qris/authorizations` | `POST /api/protocol/cryptopay/qris/authorizations` | Validasi berurutan pada Indorax dan XoPay tanpa mengirim PIN. |
 
 API service membaca `XOPAY_API_BASE_URL`, lalu menambahkan path endpoint provider. Contoh base URL: `https://<host-xopay>/api`.
 
@@ -113,7 +115,7 @@ dengan konfigurasi route partner; nilainya hanya berada di backend.
 6. Browser mengirim QR, PIN, dan nominal opsional ke route pembayaran. API SmartDooit meneruskannya ke XoPay, lalu halaman menampilkan respons sebagai struk.
 7. Logout menghapus token sesi adapter dari `sessionStorage`.
 8. Untuk sell, pengguna harus login XoPay terlebih dahulu. Setelah quote dan saldo dimuat, wallet Dynamic meminta persetujuan transfer USDC; SmartDooit kemudian meneruskan hash transaksi ke API Indorax dan memantau status settlement.
-9. Flow QRIS meresolve QR dengan route terisolasi, menghitung kebutuhan sell dengan buffer kurs konservatif 1%, lalu menjalankan sell, withdrawal net hasil sell ke XoPay, dan pembayaran QR secara berurutan. Payment reference UUID yang sama digunakan untuk memulihkan percobaan pembayaran yang responsnya terputus. Sisa saldo tetap di balance biasa XoPay; flow ini tidak membuat transaksi refund atau saldo penampung QRIS.
+9. Flow `Pay with QRIS` meresolve QR dengan route terisolasi, menampilkan kebutuhan USDC, estimasi diterima, dan input PIN. Tombol tunggal memvalidasi sesi Dynamic dan XoPay melalui route `/api/protocol/cryptopay/qris/authorizations`, lalu menjalankan sell, withdrawal net hasil sell ke XoPay, dan pembayaran QR secara berurutan. Konfirmasi transaksi wallet Dynamic untuk transfer USDC tetap terjadi pada step sell; PIN hanya dikirim ke XoPay pada pembayaran terakhir. Flow QRIS lama tetap menggunakan tahapan konfirmasi yang sudah ada. Payment reference UUID yang sama digunakan untuk memulihkan percobaan pembayaran yang responsnya terputus. Sisa saldo tetap di balance biasa XoPay; flow ini tidak membuat transaksi refund atau saldo penampung QRIS.
 
 Kredensial login dan PIN diproses dalam memori lalu diteruskan ke XoPay; PIN tidak disimpan bersama flow QRIS. Status flow QRIS disimpan lokal per wallet agar tahap sell, withdrawal, atau pembayaran dapat dipulihkan setelah refresh. Token provider disimpan sebagai sesi terenkripsi dan didekripsi sementara di memori API saat request terautentikasi diteruskan.
 

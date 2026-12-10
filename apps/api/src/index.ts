@@ -348,6 +348,90 @@ app.post('/api/conversions/sell/intents', async (context) => {
 });
 
 app.post(
+  '/api/protocol/cryptopay/qris/authorizations',
+  async (context) => {
+    let identity;
+    try {
+      identity = await verifyDynamicAccessToken(
+        context.req.header('Authorization')
+      );
+    } catch {
+      return context.json({ error: 'Authentication required' }, 401);
+    }
+
+    const origin = resolveTransactionOrigin(context.req.raw.headers);
+    if (origin !== 'CRYPTOPAY') {
+      return context.json(
+        { error: 'CryptoPay transaction origin is required.' },
+        403
+      );
+    }
+
+    const body: unknown = await context.req.json().catch(() => null);
+    if (
+      !isRequestBody(body) ||
+      typeof body.authorizationId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        body.authorizationId
+      ) ||
+      typeof body.paymentIntentId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        body.paymentIntentId
+      ) ||
+      typeof body.amount !== 'number' ||
+      !Number.isSafeInteger(body.amount) ||
+      body.amount <= 0 ||
+      typeof body.payeeUsername !== 'string' ||
+      !/^[a-z0-9_]{3,32}$/i.test(body.payeeUsername) ||
+      typeof body.expectedUsdcAmountAtomic !== 'string' ||
+      !/^[1-9]\d*$/.test(body.expectedUsdcAmountAtomic) ||
+      typeof body.rateSnapshot !== 'number' ||
+      !Number.isSafeInteger(body.rateSnapshot) ||
+      body.rateSnapshot <= 0 ||
+      typeof body.snapshotAt !== 'string' ||
+      !Number.isFinite(Date.parse(body.snapshotAt)) ||
+      typeof body.walletAddress !== 'string' ||
+      !/^0x[0-9a-f]{40}$/i.test(body.walletAddress)
+    ) {
+      return context.json(
+        { error: 'The QRIS authorization request is invalid.' },
+        400
+      );
+    }
+
+    try {
+      const account = await synchronizeAccount(
+        identity,
+        body.walletAddress
+      );
+      if (
+        account.walletAddress.toLowerCase() !==
+        body.walletAddress.toLowerCase()
+      ) {
+        return context.json(
+          { error: 'The authorization wallet does not match the account.' },
+          403
+        );
+      }
+
+      return context.json({
+        authorizationId: body.authorizationId,
+        status: 'AUTHORIZED'
+      });
+    } catch (error) {
+      console.error(
+        '[indoraxx-api] QRIS authorization preflight failed',
+        error
+      );
+      return context.json(
+        { error: 'The QRIS authorization could not be verified.' },
+        409
+      );
+    }
+  }
+);
+
+app.post(
   '/api/conversions/:conversionId/sell-transaction',
   async (context) => {
     let identity;
