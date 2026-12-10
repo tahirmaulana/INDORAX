@@ -64,6 +64,11 @@ export interface CryptoPayOnchainBalances {
   blockNumber: string;
 }
 
+export interface CryptoPaySynchronizedAccount {
+  idrAvailable: number;
+  idrReserved: number;
+}
+
 export interface CryptoPayPspRecord {
   id: string;
   origin: CryptoPayTransactionOrigin;
@@ -269,8 +274,10 @@ export const cryptoPayApi = {
   async synchronizeAccount(
     dynamicAccessToken: string,
     walletAddress: string
-  ): Promise<void> {
-    await request(
+  ): Promise<CryptoPaySynchronizedAccount> {
+    const result = await request<{
+      account: CryptoPaySynchronizedAccount;
+    }>(
       '/account/synchronize',
       {
         method: 'POST',
@@ -279,6 +286,7 @@ export const cryptoPayApi = {
       dynamicAccessToken,
       true
     );
+    return result.account;
   },
 
   async getOnchainBalances(
@@ -417,6 +425,35 @@ export const cryptoPayApi = {
         headers: { 'Idempotency-Key': idempotencyKey },
         body: JSON.stringify({ amount })
       },
+      dynamicAccessToken,
+      true
+    );
+    return result.deposit;
+  },
+
+  async getPendingPspDeposits(
+    dynamicAccessToken: string
+  ): Promise<CryptoPayPspRecord[]> {
+    const result = await request<{
+      deposits: CryptoPayPspRecord[];
+    }>(
+      '/psp/deposits/pending',
+      { method: 'GET' },
+      dynamicAccessToken,
+      true
+    );
+    return result.deposits;
+  },
+
+  async getPspDepositStatus(
+    dynamicAccessToken: string,
+    depositId: string
+  ): Promise<CryptoPayPspRecord> {
+    const result = await request<{
+      deposit: CryptoPayPspRecord;
+    }>(
+      `/psp/deposits/${encodeURIComponent(depositId)}`,
+      { method: 'GET' },
       dynamicAccessToken,
       true
     );

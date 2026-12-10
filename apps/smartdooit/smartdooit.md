@@ -4,8 +4,10 @@ SmartDooit memiliki halaman Crypto Pay, kontrak adapter, API service, dan connec
 
 ## Struktur dan integrasi
 
-- `src/pages/CryptoPaymentPage.tsx` menyediakan login XoPay, pemindai QR, konfirmasi pembayaran, struk, dan entry point `Conversions Sell` serta `PSP Withdrawal`.
+- `src/pages/CryptoPaymentPage.tsx` menyediakan login XoPay, pemindai QR, konfirmasi pembayaran, struk, dan empat entry point Crypto Pay.
+- `src/pages/ConversionBuyForm.tsx` menampilkan quote beli USDC, total IDR termasuk estimasi pajak, dan memulihkan konversi pending dari API.
 - `src/pages/ConversionSellForm.tsx` memuat quote dan saldo, meminta persetujuan transfer USDC melalui wallet Dynamic, lalu memantau settlement.
+- `src/pages/PspDepositForm.tsx` mengirim deposit IDR dari akun XoPay ke saldo Indorax dan memulihkan status pending dari API.
 - `src/pages/PspWithdrawalForm.tsx` mengirim withdrawal IDR dari saldo Indorax ke akun XoPay dengan email terverifikasi yang sama dan memulihkan status pending dari API.
 - `src/api/client.ts` adalah client browser yang menggunakan kontrak API SmartDooit.
 - `src/integration.tsx` mendefinisikan path `/crypto-pay`, label navigasi, dan ikon fitur.
@@ -34,11 +36,14 @@ Aplikasi web mengimpor halaman dan metadata rute dari paket `@indoraxx/smartdooi
 | POST | `/api/account/synchronize` | Menyinkronkan wallet Dynamic dengan akun Indorax. |
 | GET | `/api/wallet/onchain` | Membaca saldo on-chain wallet Dynamic. |
 | GET | `/api/conversions` | Mengambil riwayat beli/jual USDC dari API Indorax. |
+| GET | `/api/conversions/pending` | Memulihkan konversi Crypto Pay yang masih pending dari API Indorax. |
 | GET | `/api/conversions/:conversionId` | Membaca dan merekonsiliasi status konversi. |
 | POST | `/api/conversions/buy` | Membeli USDC melalui API Indorax. |
 | POST | `/api/conversions/sell` | Menjual USDC melalui API Indorax. |
 | POST | `/api/psp/deposit` | Membuat deposit IDR melalui API Indorax dan XoPay. |
 | POST | `/api/psp/withdrawal` | Membuat withdrawal IDR melalui API Indorax dan XoPay. |
+| GET | `/api/psp/deposits/pending` | Memulihkan deposit Crypto Pay yang masih pending dari API Indorax. |
+| GET | `/api/psp/deposits/:depositId` | Membaca status deposit Crypto Pay dari API Indorax. |
 | GET | `/api/psp/withdrawals/pending` | Memulihkan withdrawal Crypto Pay yang masih pending dari API Indorax. |
 | GET | `/api/psp/withdrawals/:withdrawalId` | Membaca status withdrawal Crypto Pay dari API Indorax. |
 
@@ -48,6 +53,10 @@ Semua route yang menggunakan API Indorax untuk konversi, termasuk konfigurasi, s
 
 Pada alur sell, halaman meminta konfigurasi quote, menyinkronkan wallet, dan membaca saldo melalui API SmartDooit. Wallet Dynamic meminta persetujuan untuk transfer USDC; setelah browser menerima transaction hash, SmartDooit mengirim hash tersebut ke API Indorax melalui `POST /api/conversions/sell`. Halaman memeriksa status melalui `GET /api/conversions/:conversionId`; transaksi dapat tercatat sebagai pending sebelum transfer diverifikasi dan IDR diselesaikan.
 
+Pada alur buy, halaman menggunakan saldo IDR hasil sinkronisasi akun, menampilkan estimasi pajak dan USDC berdasarkan snapshot kurs, lalu mengirim nominal, snapshot, dan idempotency key ke API Indorax. Status pending dipulihkan melalui `/api/conversions/pending`; status konversi direkonsiliasi melalui `/api/conversions/:conversionId`. Proses payout buy memakai delegated signing treasury di API Indorax, yang saat ini mensyaratkan runtime Linux atau macOS.
+
+Pada alur PSP deposit, halaman menyinkronkan wallet Dynamic, mengirim nominal dan idempotency key ke API Indorax, lalu mengambil status melalui endpoint pending dan status deposit setelah submit atau saat flow dibuka kembali. Tidak ada pending deposit yang disimpan di `localStorage`. API Indorax memilih route XoPay berdasarkan origin: native tetap memakai `/api/partner/deposits`, sedangkan Crypto Pay memakai `/api/dasp/deposit`.
+
 Pada alur PSP withdrawal, halaman menyinkronkan wallet Dynamic, mengirim nominal dan idempotency key ke API Indorax, lalu mengambil status pending dari backend setelah submit atau saat halaman dibuka kembali. Tidak ada pending withdrawal yang disimpan di `localStorage`. API Indorax memproses ledger withdrawal dan memilih route XoPay berdasarkan origin: native tetap memakai `/api/partner/withdrawals`, sedangkan Crypto Pay memakai `/api/dasp/withdrawal`.
 
 | Route SmartDooit | Route API Indorax | Endpoint XoPay |
@@ -56,11 +65,14 @@ Pada alur PSP withdrawal, halaman menyinkronkan wallet Dynamic, mengirim nominal
 | `POST /api/account/synchronize` | `POST /api/auth/synchronize` | — |
 | `GET /api/wallet/onchain` | `GET /api/wallet/onchain` | — |
 | `GET /api/conversions` | `GET /api/conversions` | — |
+| `GET /api/conversions/pending` | `GET /api/conversions/pending` | — |
 | `GET /api/conversions/:conversionId` | `GET /api/conversions/:conversionId` | — |
 | `POST /api/conversions/buy` | `POST /api/conversions/buy` | — |
 | `POST /api/conversions/sell` | `POST /api/conversions/sell` | — |
 | `POST /api/psp/deposit` | `POST /api/deposits` | `POST /api/dasp/deposit` |
 | `POST /api/psp/withdrawal` | `POST /api/withdrawals` | `POST /api/dasp/withdrawal` |
+| `GET /api/psp/deposits/pending` | `GET /api/deposits/pending` | — |
+| `GET /api/psp/deposits/:depositId` | `GET /api/deposits/:depositId` | — |
 | `GET /api/psp/withdrawals/pending` | `GET /api/withdrawals/pending` | — |
 | `GET /api/psp/withdrawals/:withdrawalId` | `GET /api/withdrawals/:withdrawalId` | — |
 

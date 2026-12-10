@@ -18,6 +18,8 @@ import {
   cryptoPayApi
 } from '../api/client';
 import { ConversionSellForm } from './ConversionSellForm';
+import { ConversionBuyForm } from './ConversionBuyForm';
+import { PspDepositForm } from './PspDepositForm';
 import { PspWithdrawalForm } from './PspWithdrawalForm';
 
 function formatIdr(amount: number): string {
@@ -172,6 +174,8 @@ export function CryptoPaymentPage() {
   const [error, setError] = useState('');
   const [sellFlowOpen, setSellFlowOpen] = useState(false);
   const [withdrawalFlowOpen, setWithdrawalFlowOpen] = useState(false);
+  const [buyFlowOpen, setBuyFlowOpen] = useState(false);
+  const [depositFlowOpen, setDepositFlowOpen] = useState(false);
 
   useEffect(() => {
     let token: string | null;
@@ -322,6 +326,8 @@ export function CryptoPaymentPage() {
       setWallet(null);
       setSellFlowOpen(false);
       setWithdrawalFlowOpen(false);
+      setBuyFlowOpen(false);
+      setDepositFlowOpen(false);
       resetPayment();
       setError('');
     } catch (logoutError) {
@@ -338,6 +344,8 @@ export function CryptoPaymentPage() {
     setWallet(null);
     setSellFlowOpen(false);
     setWithdrawalFlowOpen(false);
+    setBuyFlowOpen(false);
+    setDepositFlowOpen(false);
     setError('Sesi XoPay berakhir. Silakan masuk kembali.');
   }, []);
 
@@ -458,6 +466,16 @@ export function CryptoPaymentPage() {
       ) : withdrawalFlowOpen ? (
         <PspWithdrawalForm
           onBack={() => setWithdrawalFlowOpen(false)}
+          onSessionExpired={handleSellSessionExpired}
+        />
+      ) : buyFlowOpen ? (
+        <ConversionBuyForm
+          onBack={() => setBuyFlowOpen(false)}
+          onSessionExpired={handleSellSessionExpired}
+        />
+      ) : depositFlowOpen ? (
+        <PspDepositForm
+          onBack={() => setDepositFlowOpen(false)}
           onSessionExpired={handleSellSessionExpired}
         />
       ) : receipt ? (
@@ -670,6 +688,28 @@ export function CryptoPaymentPage() {
             }}
           >
             PSP Withdrawal
+          </button>
+          <button
+            type="button"
+            className="crypto-pay-secondary"
+            disabled={busy}
+            onClick={() => {
+              setError('');
+              setBuyFlowOpen(true);
+            }}
+          >
+            Conversions Buy
+          </button>
+          <button
+            type="button"
+            className="crypto-pay-secondary"
+            disabled={busy}
+            onClick={() => {
+              setError('');
+              setDepositFlowOpen(true);
+            }}
+          >
+            PSP Deposit
           </button>
           <span className="crypto-pay-home-hint">
             Hanya QR tagihan XoPay yang didukung

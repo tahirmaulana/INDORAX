@@ -38,6 +38,7 @@ import {
   DepositError,
   getDeposit,
   listDeposits,
+  listPendingDeposits,
   processDepositById,
   startDepositProcessor,
   stopDepositProcessor
@@ -748,6 +749,43 @@ app.get('/api/deposits', async (context) => {
   }
 });
 
+app.get('/api/deposits/pending', async (context) => {
+  let identity;
+
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json(
+      { error: 'Authentication required' },
+      401
+    );
+  }
+
+  const origin = resolveTransactionOrigin(context.req.raw.headers);
+  if (origin !== 'CRYPTOPAY') {
+    return context.json(
+      { error: 'CryptoPay transaction origin is required.' },
+      403
+    );
+  }
+
+  try {
+    const deposits = await listPendingDeposits(
+      identity.dynamicUserId,
+      origin
+    );
+    return context.json({ deposits });
+  } catch (error) {
+    console.error('[indoraxx-api] pending deposit recovery failed', error);
+    return context.json(
+      { error: 'Pending deposit status could not be read' },
+      500
+    );
+  }
+});
+
 app.get('/api/deposits/:depositId', async (context) => {
   let identity;
 
@@ -760,6 +798,11 @@ app.get('/api/deposits/:depositId', async (context) => {
       { error: 'Authentication required' },
       401
     );
+  }
+
+  const origin = resolveTransactionOrigin(context.req.raw.headers);
+  if (!origin) {
+    return context.json({ error: 'Invalid transaction origin.' }, 403);
   }
 
   const depositId = context.req.param('depositId');
@@ -779,6 +822,9 @@ app.get('/api/deposits/:depositId', async (context) => {
     );
 
     if (!deposit) {
+      return context.json({ error: 'Deposit not found' }, 404);
+    }
+    if (origin === 'CRYPTOPAY' && deposit.origin !== 'CRYPTOPAY') {
       return context.json({ error: 'Deposit not found' }, 404);
     }
 

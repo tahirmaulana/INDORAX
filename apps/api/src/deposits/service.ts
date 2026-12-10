@@ -299,6 +299,27 @@ export async function listDeposits(
   return result.rows.map(mapDeposit);
 }
 
+export async function listPendingDeposits(
+  dynamicUserId: string,
+  origin: TransactionOrigin
+): Promise<ReturnType<typeof mapDeposit>[]> {
+  const result = await database.query<DepositRow>(
+    `
+      SELECT deposit.*
+      FROM idr_deposits deposit
+      JOIN accounts account ON account.id = deposit.account_id
+      WHERE account.dynamic_user_id = $1
+        AND deposit.origin = $2
+        AND deposit.status IN ('PENDING', 'PROCESSING')
+      ORDER BY deposit.created_at ASC
+      LIMIT 50
+    `,
+    [dynamicUserId, origin]
+  );
+
+  return result.rows.map(mapDeposit);
+}
+
 async function claimDeposits(
   limit: number,
   depositId?: string

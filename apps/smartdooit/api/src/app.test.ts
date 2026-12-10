@@ -223,13 +223,15 @@ test('proxies pending CryptoPay conversions with the CryptoPay origin', async ()
 });
 
 for (const [smartDooitPath, indoraxPath] of [
+  ['/api/psp/deposits/pending', '/api/deposits/pending'],
+  ['/api/psp/deposits/deposit-1', '/api/deposits/deposit-1'],
   ['/api/psp/withdrawals/pending', '/api/withdrawals/pending'],
   [
     '/api/psp/withdrawals/withdrawal-1',
     '/api/withdrawals/withdrawal-1'
   ]
 ] as const) {
-  test(`${smartDooitPath} proxies a CryptoPay withdrawal read`, async () => {
+  test(`${smartDooitPath} proxies a CryptoPay PSP read`, async () => {
     let upstreamPath: string | null = null;
     const upstreamRequest: { init?: RequestInit } = {};
     const indoraxConnector = {
@@ -328,6 +330,8 @@ for (const [path, method, body] of [
   ['/api/conversions/config', 'GET', undefined],
   ['/api/conversions', 'GET', undefined],
   ['/api/conversions/pending', 'GET', undefined],
+  ['/api/psp/deposits/pending', 'GET', undefined],
+  ['/api/psp/deposits/deposit-1', 'GET', undefined],
   ['/api/psp/withdrawals/pending', 'GET', undefined],
   ['/api/psp/withdrawals/withdrawal-1', 'GET', undefined],
   ['/api/conversions/conversion-1', 'GET', undefined],
