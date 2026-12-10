@@ -1,3 +1,4 @@
+import { getAuthToken } from '@dynamic-labs/sdk-react-core';
 import {
   useCallback,
   useEffect,
@@ -12,15 +13,30 @@ import {
 } from '@zxing/browser';
 import {
   CryptoPayApiError,
+  type CryptoPayConversionRecord,
   type CryptoPayPaymentResolution,
   type CryptoPayPaymentResult,
+  type CryptoPayPspRecord,
   type CryptoPayWallet,
   cryptoPayApi
 } from '../api/client';
-import { ConversionSellForm } from './ConversionSellForm';
+import {
+  ConversionSellForm,
+  type QrisSellOptions
+} from './ConversionSellForm';
 import { ConversionBuyForm } from './ConversionBuyForm';
 import { PspDepositForm } from './PspDepositForm';
-import { PspWithdrawalForm } from './PspWithdrawalForm';
+import {
+  PspWithdrawalForm,
+  type QrisWithdrawalOptions
+} from './PspWithdrawalForm';
+import {
+  formatUsdcAtomicInput,
+  getQrisConservativeRate,
+  minimumUsdcAtomicForNetIdr,
+  parseQrisFlow,
+  type QrisFlowState
+} from './qrisFlow';
 
 function formatIdr(amount: number): string {
   return `Rp ${amount.toLocaleString('id-ID')}`;
@@ -28,6 +44,15 @@ function formatIdr(amount: number): string {
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Terjadi kesalahan.';
+}
+
+function parseIdrInput(value: string): number | null {
+  const amount = Number.parseInt(value.replace(/\D/g, ''), 10);
+  return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+}
+
+function getQrisStorageKey(walletId: string): string {
+  return `smartdooit:qris-flow:${walletId}`;
 }
 
 function XopayQrScanner({
@@ -164,6 +189,7 @@ export function CryptoPaymentPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [qrisCameraOpen, setQrisCameraOpen] = useState(false);
   const [qr, setQr] = useState('');
   const [resolution, setResolution] =
     useState<CryptoPayPaymentResolution | null>(null);
@@ -176,6 +202,122 @@ export function CryptoPaymentPage() {
   const [withdrawalFlowOpen, setWithdrawalFlowOpen] = useState(false);
   const [buyFlowOpen, setBuyFlowOpen] = useState(false);
   const [depositFlowOpen, setDepositFlowOpen] = useState(false);
+  const [qrisFlow, setQrisFlow] = useState<QrisFlowState | null>(null);
+  const qrisFlowRef = useRef<QrisFlowState | null>(null);
+  const [qrisPin, setQrisPin] = useState('');
+  const [qrisCheckingPayment, setQrisCheckingPayment] = useState(false);
+  const recoveredPaymentReference = useRef<string | null>(null);
+
+  function persistQrisFlow(next: QrisFlowState | null): void {
+    if (!wallet) {
+      throw new Error('Masuk ke XoPay sebelum melanjutkan flow QRIS.');
+    }
+
+    try {
+      const key = getQrisStorageKey(wallet.id);
+      if (next) {
+        window.localStorage.setItem(key, JSON.stringify(next));
+      } else {
+        window.localStorage.removeItem(key);
+      }
+    } catch (storageError) {
+      throw new Error(
+        'Status flow QRIS tidak dapat disimpan di browser.',
+        { cause: storageError }
+      );
+    }
+
+    qrisFlowRef.current = next;
+    setQrisFlow(next);
+  }
+
+  function updateQrisFlow(
+    update: (current: QrisFlowState) => QrisFlowState
+  ): boolean {
+    const current = qrisFlowRef.current;
+    if (!current) {
+      setError('Flow QRIS tidak tersedia. Mulai pemindaian QR kembali.');
+      return false;
+    }
+
+    try {
+      persistQrisFlow(update(current));
+      return true;
+    } catch (storageError) {
+      setError(getErrorMessage(storageError));
+      return false;
+    }
+  }
+
+  useEffect(() => {
+    qrisFlowRef.current = null;
+    setQrisFlow(null);
+    if (!wallet) {
+      return;
+    }
+
+    try {
+      const raw = window.localStorage.getItem(getQrisStorageKey(wallet.id));
+      if (!raw) {
+        return;
+      }
+      const parsed: unknown = JSON.parse(raw);
+      const restored = parseQrisFlow(parsed);
+      qrisFlowRef.current = restored;
+      setQrisFlow(restored);
+    } catch (storageError) {
+      setError(
+        `Flow QRIS tersimpan tidak dapat dipulihkan: ${getErrorMessage(storageError)}`
+      );
+    }
+  }, [wallet?.id]);
+
+  useEffect(() => {
+    if (
+      qrisFlow?.stage !== 'PAYMENT' ||
+      !qrisFlow.paymentSubmitted ||
+      recoveredPaymentReference.current === qrisFlow.paymentReference
+    ) {
+      return;
+    }
+
+    recoveredPaymentReference.current = qrisFlow.paymentReference;
+    void checkQrisPaymentStatus(qrisFlow.paymentReference, true);
+  }, [
+    qrisFlow?.stage,
+    qrisFlow?.paymentSubmitted,
+    qrisFlow?.paymentReference
+  ]);
+
+  useEffect(() => {
+    if (qrisFlow?.stage !== 'PAYMENT') {
+      return;
+    }
+
+    const expiresAt = Date.parse(
+      qrisFlow.resolution.paymentIntent.expiresAt
+    );
+    const timeout = window.setTimeout(() => {
+      const current = qrisFlowRef.current;
+      if (current?.paymentReference !== qrisFlow.paymentReference) {
+        return;
+      }
+      if (current.paymentSubmitted) {
+        setError(
+          'QR telah kedaluwarsa. Periksa status pembayaran sebelum melakukan tindakan lain.'
+        );
+      } else {
+        updateQrisFlow((flow) => ({ ...flow, stage: 'EXPIRED' }));
+      }
+    }, Math.max(0, expiresAt - Date.now()));
+
+    return () => window.clearTimeout(timeout);
+  }, [
+    qrisFlow?.stage,
+    qrisFlow?.paymentSubmitted,
+    qrisFlow?.paymentReference,
+    qrisFlow?.resolution.paymentIntent.expiresAt
+  ]);
 
   useEffect(() => {
     let token: string | null;
@@ -283,6 +425,496 @@ export function CryptoPaymentPage() {
     }
   }
 
+  async function handleQrisQrDetected(scannedQr: string): Promise<void> {
+    setQrisCameraOpen(false);
+    setBusy(true);
+    setError('');
+    try {
+      const dynamicToken = getAuthToken();
+      if (!dynamicToken) {
+        throw new Error('Sesi Dynamic tidak tersedia. Hubungkan wallet kembali.');
+      }
+
+      const [
+        result,
+        conversionConfig,
+        pendingConversions,
+        pendingWithdrawals
+      ] = await Promise.all([
+        cryptoPayApi.resolveQrisQr(scannedQr),
+        cryptoPayApi.getConversionConfig(dynamicToken),
+        cryptoPayApi.getPendingConversions(dynamicToken),
+        cryptoPayApi.getPendingPspWithdrawals(dynamicToken)
+      ]);
+      if (result.paymentIntent.payee.username === wallet?.username) {
+        throw new Error('QR milik akun sendiri tidak dapat dibayar.');
+      }
+      if (
+        pendingConversions.some(
+          (conversion) =>
+            conversion.direction === 'USDC_TO_IDR' &&
+            (conversion.status === 'PENDING' ||
+              conversion.status === 'PROCESSING')
+        )
+      ) {
+        throw new Error(
+          'Selesaikan atau pulihkan sell USDC sebelumnya sebelum memulai QRIS.'
+        );
+      }
+      if (
+        pendingWithdrawals.some(
+          (withdrawal) =>
+            withdrawal.status === 'PENDING' ||
+            withdrawal.status === 'PROCESSING'
+        )
+      ) {
+        throw new Error(
+          'Selesaikan atau pulihkan withdrawal sebelumnya sebelum memulai QRIS.'
+        );
+      }
+      if (
+        getQrisConservativeRate(
+          conversionConfig.conversion.idrPerUsdc
+        ) === null ||
+        conversionConfig.conversion.sellTaxBps < 0 ||
+        conversionConfig.conversion.sellTaxBps >= 10_000
+      ) {
+        throw new Error('Kurs atau pajak sell belum valid untuk QRIS.');
+      }
+
+      const fixedAmount = result.paymentIntent.amount;
+      const flow: QrisFlowState = {
+        version: 1,
+        stage: 'RESOLVED',
+        qr: scannedQr,
+        resolution: result,
+        amountInput: fixedAmount === null ? '' : String(fixedAmount),
+        paymentAmount: fixedAmount,
+        rateSnapshot: conversionConfig.conversion.idrPerUsdc,
+        rateSnapshotAt: conversionConfig.conversion.snapshotAt,
+        tokenDecimals: conversionConfig.token.decimals,
+        sellTaxBps: conversionConfig.conversion.sellTaxBps,
+        sellAmount: '',
+        sellIdempotencyKey: window.crypto.randomUUID(),
+        sellSubmitted: false,
+        netProceedsIdr: 0,
+        completedSellIds: [],
+        withdrawalIdempotencyKey: window.crypto.randomUUID(),
+        withdrawalSubmitted: false,
+        paymentReference: window.crypto.randomUUID(),
+        paymentSubmitted: false
+      };
+      persistQrisFlow(flow);
+    } catch (resolveError: unknown) {
+      setError(getErrorMessage(resolveError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleQrisAmountChange(amountInput: string): void {
+    updateQrisFlow((current) => ({
+      ...current,
+      amountInput,
+      paymentAmount:
+        current.resolution.paymentIntent.amount ??
+        parseIdrInput(amountInput),
+      sellAmount: ''
+    }));
+    setError('');
+  }
+
+  function handleStartQrisSell(): void {
+    const flow = qrisFlowRef.current;
+    if (!flow) {
+      setError('Flow QRIS tidak tersedia. Pindai QR kembali.');
+      return;
+    }
+
+    const paymentAmount =
+      flow.resolution.paymentIntent.amount ?? parseIdrInput(flow.amountInput);
+    if (paymentAmount === null) {
+      setError('Masukkan nominal pembayaran QR yang valid.');
+      return;
+    }
+    if (Date.now() >= Date.parse(flow.resolution.paymentIntent.expiresAt)) {
+      try {
+        persistQrisFlow({ ...flow, stage: 'EXPIRED', paymentAmount });
+        setError('QR sudah kedaluwarsa. Pindai QR baru untuk memulai.');
+      } catch (storageError) {
+        setError(getErrorMessage(storageError));
+      }
+      return;
+    }
+
+    const remainingIdr = Math.max(0, paymentAmount - flow.netProceedsIdr);
+    const minAmountAtomic = minimumUsdcAtomicForNetIdr(
+      remainingIdr,
+      flow.rateSnapshot,
+      flow.sellTaxBps,
+      flow.tokenDecimals
+    );
+    if (minAmountAtomic === null) {
+      setError('Kurs atau pajak sell belum valid untuk menghitung kebutuhan QRIS.');
+      return;
+    }
+
+    const initialAmount =
+      flow.sellAmount ||
+      formatUsdcAtomicInput(minAmountAtomic, flow.tokenDecimals);
+    try {
+      persistQrisFlow({
+        ...flow,
+        stage: 'SELL',
+        paymentAmount,
+        sellAmount: initialAmount,
+        sellIdempotencyKey: window.crypto.randomUUID(),
+        sellSubmitted: false
+      });
+      setError('');
+    } catch (storageError) {
+      setError(getErrorMessage(storageError));
+    }
+  }
+
+  function handleQrisSellSettled(
+    conversion: CryptoPayConversionRecord
+  ): void {
+    const flow = qrisFlowRef.current;
+    if (!flow || flow.completedSellIds.includes(conversion.id)) {
+      return;
+    }
+
+    if (conversion.status === 'FAILED') {
+      updateQrisFlow((current) => ({
+        ...current,
+        sellAmount: '',
+        sellIdempotencyKey: window.crypto.randomUUID(),
+        sellSubmitted: false
+      }));
+      setError(
+        conversion.failureReason ??
+          'Sell QRIS gagal. Periksa status sebelum memulai sell berikutnya.'
+      );
+      return;
+    }
+    if (conversion.status !== 'COMPLETED' || conversion.idrAmount === null) {
+      return;
+    }
+
+    let netProceeds: bigint;
+    try {
+      netProceeds =
+        BigInt(conversion.idrAmount) - BigInt(conversion.taxAmountIdr);
+    } catch (conversionError) {
+      setError(`Nominal hasil sell tidak valid: ${getErrorMessage(conversionError)}`);
+      return;
+    }
+    if (
+      netProceeds < 0n ||
+      netProceeds > BigInt(Number.MAX_SAFE_INTEGER)
+    ) {
+      setError('Hasil net sell QRIS berada di luar rentang nominal yang didukung.');
+      return;
+    }
+
+    const totalNetIdr =
+      flow.netProceedsIdr + Number(netProceeds);
+    if (!Number.isSafeInteger(totalNetIdr)) {
+      setError('Akumulasi hasil sell QRIS tidak valid.');
+      return;
+    }
+
+    const completedSellIds = [...flow.completedSellIds, conversion.id];
+    if (flow.paymentAmount !== null && totalNetIdr >= flow.paymentAmount) {
+      updateQrisFlow((current) => ({
+        ...current,
+        stage: 'WITHDRAWAL',
+        netProceedsIdr: totalNetIdr,
+        completedSellIds
+      }));
+      setError('');
+      return;
+    }
+
+    const remainingIdr =
+      (flow.paymentAmount ?? 0) - totalNetIdr;
+    const minimumAmountAtomic = minimumUsdcAtomicForNetIdr(
+      remainingIdr,
+      flow.rateSnapshot,
+      flow.sellTaxBps,
+      flow.tokenDecimals
+    );
+    if (minimumAmountAtomic === null) {
+      setError('Kebutuhan sell tambahan untuk QRIS tidak dapat dihitung.');
+      return;
+    }
+
+    updateQrisFlow((current) => ({
+      ...current,
+      stage: 'SELL',
+      netProceedsIdr: totalNetIdr,
+      completedSellIds,
+      sellAmount: formatUsdcAtomicInput(
+        minimumAmountAtomic,
+        flow.tokenDecimals
+      ),
+      sellIdempotencyKey: window.crypto.randomUUID(),
+      sellSubmitted: false
+    }));
+    setError(
+      `Hasil net sell ${formatIdr(totalNetIdr)} belum menutup nominal QR ${formatIdr(flow.paymentAmount ?? 0)}. Jual tambahan USDC untuk melanjutkan.`
+    );
+  }
+
+  function handleQrisSellSubmitStarted(): void {
+    const flow = qrisFlowRef.current;
+    if (!flow) {
+      throw new Error('Flow QRIS tidak tersedia.');
+    }
+    persistQrisFlow({ ...flow, sellSubmitted: true });
+  }
+
+  function handleQrisSellBack(): void {
+    updateQrisFlow((current) => ({
+      ...current,
+      stage: 'RESOLVED'
+    }));
+  }
+
+  function handleQrisSellAmountChange(sellAmount: string): void {
+    updateQrisFlow((current) => ({
+      ...current,
+      sellAmount
+    }));
+  }
+
+  function handleQrisWithdrawalSubmitStarted(): void {
+    const flow = qrisFlowRef.current;
+    if (!flow) {
+      throw new Error('Flow QRIS tidak tersedia.');
+    }
+    persistQrisFlow({ ...flow, withdrawalSubmitted: true });
+  }
+
+  function handleQrisWithdrawalCompleted(
+    withdrawal: CryptoPayPspRecord
+  ): void {
+    const flow = qrisFlowRef.current;
+    if (!flow || withdrawal.status !== 'COMPLETED') {
+      return;
+    }
+    if (withdrawal.amount !== flow.netProceedsIdr) {
+      setError(
+        'Nominal withdrawal berbeda dari hasil net sell QRIS. Periksa riwayat sebelum melanjutkan.'
+      );
+      return;
+    }
+    updateQrisFlow((current) => ({
+      ...current,
+      stage: 'PAYMENT'
+    }));
+    setError('');
+    setQrisPin('');
+    const sessionToken = cryptoPayApi.getSessionToken();
+    if (sessionToken) {
+      void cryptoPayApi
+        .getWallet(sessionToken)
+        .then(setWallet)
+        .catch((walletError: unknown) => {
+          setError(
+            `Withdrawal selesai, tetapi saldo XoPay belum dapat diperbarui: ${getErrorMessage(walletError)}`
+          );
+        });
+    }
+  }
+
+  function finishQrisPayment(result: CryptoPayPaymentResult): void {
+    setError('');
+    setReceipt(result);
+    setWallet(result.payer);
+    setQrisPin('');
+    qrisFlowRef.current = null;
+    setQrisFlow(null);
+    if (wallet) {
+      try {
+        window.localStorage.removeItem(getQrisStorageKey(wallet.id));
+      } catch (storageError) {
+        setError(
+          `Pembayaran berhasil, tetapi status lokal QRIS belum dapat dibersihkan: ${getErrorMessage(storageError)}`
+        );
+      }
+    }
+  }
+
+  function clearQrisFlow(): void {
+    qrisFlowRef.current = null;
+    setQrisFlow(null);
+    setQrisPin('');
+    if (!wallet) {
+      return;
+    }
+    try {
+      window.localStorage.removeItem(getQrisStorageKey(wallet.id));
+    } catch (storageError) {
+      setError(
+        `Flow QRIS ditutup, tetapi status lokal belum dapat dibersihkan: ${getErrorMessage(storageError)}`
+      );
+    }
+  }
+
+  function resultFromQrisStatus(
+    status: Awaited<ReturnType<typeof cryptoPayApi.getQrisPaymentStatus>>
+  ): CryptoPayPaymentResult | null {
+    if (
+      status.status !== 'COMPLETED' ||
+      !status.transaction ||
+      !status.payer ||
+      !status.payee
+    ) {
+      return null;
+    }
+    return {
+      ok: true,
+      paymentReference: status.paymentReference,
+      transaction: status.transaction,
+      payer: status.payer,
+      payee: status.payee
+    };
+  }
+
+  async function checkQrisPaymentStatus(
+    paymentReference: string,
+    reportNotFound: boolean
+  ): Promise<{ completed: boolean; message: string | null }> {
+    setQrisCheckingPayment(true);
+    try {
+      const status = await cryptoPayApi.getQrisPaymentStatus(paymentReference);
+      const result = resultFromQrisStatus(status);
+      if (result) {
+        finishQrisPayment(result);
+        return { completed: true, message: null };
+      } else if (reportNotFound) {
+        const flow = qrisFlowRef.current;
+        const intentExpired =
+          flow?.paymentReference === paymentReference &&
+          Date.now() >=
+            Date.parse(flow.resolution.paymentIntent.expiresAt);
+        const message = intentExpired
+          ? 'Pembayaran belum terkonfirmasi dan QR sudah kedaluwarsa. Periksa status kembali; dana tetap berada di saldo XoPay sampai pembayaran terkonfirmasi.'
+          : 'Pembayaran belum tercatat. Ulangi pembayaran dengan reference yang sama untuk mencegah duplikasi.';
+        setError(message);
+        return { completed: false, message };
+      }
+      return { completed: false, message: null };
+    } catch (statusError: unknown) {
+      if (
+        statusError instanceof CryptoPayApiError &&
+        statusError.status === 404
+      ) {
+        if (reportNotFound) {
+          const flow = qrisFlowRef.current;
+          const intentExpired =
+            flow?.paymentReference === paymentReference &&
+            Date.now() >=
+              Date.parse(flow.resolution.paymentIntent.expiresAt);
+          const message = intentExpired
+            ? 'Pembayaran belum terkonfirmasi dan QR sudah kedaluwarsa. Periksa status kembali; dana tetap berada di saldo XoPay sampai pembayaran terkonfirmasi.'
+            : 'Pembayaran belum tercatat. Ulangi pembayaran dengan reference yang sama untuk mencegah duplikasi.';
+          setError(message);
+          return { completed: false, message };
+        }
+        return { completed: false, message: null };
+      }
+      const message =
+        `Status pembayaran belum dapat diperiksa: ${getErrorMessage(statusError)}`;
+      setError(message);
+      return { completed: false, message };
+    } finally {
+      setQrisCheckingPayment(false);
+    }
+  }
+
+  async function handleQrisPayment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const flow = qrisFlowRef.current;
+    if (!flow || flow.paymentAmount === null) {
+      setError('Data pembayaran QRIS belum lengkap.');
+      return;
+    }
+    if (!/^\d{8}$/.test(qrisPin)) {
+      setError('PIN transaksi harus terdiri dari 8 digit.');
+      return;
+    }
+    if (Date.now() >= Date.parse(flow.resolution.paymentIntent.expiresAt)) {
+      try {
+        persistQrisFlow({
+          ...flow,
+          stage: 'EXPIRED',
+          paymentSubmitted: false
+        });
+        setError(
+          'QR sudah kedaluwarsa. Dana hasil withdrawal tetap berada di saldo XoPay.'
+        );
+      } catch (storageError) {
+        setError(getErrorMessage(storageError));
+      }
+      setQrisPin('');
+      return;
+    }
+
+    try {
+      persistQrisFlow({ ...flow, paymentSubmitted: true });
+    } catch (storageError) {
+      setError(getErrorMessage(storageError));
+      return;
+    }
+
+    recoveredPaymentReference.current = flow.paymentReference;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await cryptoPayApi.payQris(
+        flow.qr,
+        qrisPin,
+        flow.paymentReference,
+        flow.resolution.paymentIntent.amount === null
+          ? flow.paymentAmount
+          : undefined
+      );
+      finishQrisPayment(result);
+    } catch (paymentError: unknown) {
+      setQrisPin('');
+      if (
+        paymentError instanceof CryptoPayApiError &&
+        paymentError.status === 410
+      ) {
+        try {
+          persistQrisFlow({ ...flow, stage: 'EXPIRED' });
+        } catch (storageError) {
+          setError(getErrorMessage(storageError));
+          return;
+        }
+        setError(
+          'QR sudah kedaluwarsa. Dana hasil withdrawal tetap berada di saldo XoPay.'
+        );
+        return;
+      }
+      setError(getErrorMessage(paymentError));
+      const recovery = await checkQrisPaymentStatus(
+        flow.paymentReference,
+        false
+      );
+      if (!recovery.completed && !recovery.message) {
+        setError(
+          `${getErrorMessage(paymentError)} Pembayaran belum terkonfirmasi; periksa status dan gunakan reference yang sama saat mencoba lagi.`
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handlePay(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!resolution || !qr) {
@@ -324,6 +956,10 @@ export function CryptoPaymentPage() {
     try {
       cryptoPayApi.logout();
       setWallet(null);
+      setQrisCameraOpen(false);
+      qrisFlowRef.current = null;
+      setQrisFlow(null);
+      setQrisPin('');
       setSellFlowOpen(false);
       setWithdrawalFlowOpen(false);
       setBuyFlowOpen(false);
@@ -342,6 +978,10 @@ export function CryptoPaymentPage() {
       setError(getErrorMessage(logoutError));
     }
     setWallet(null);
+    setQrisCameraOpen(false);
+    qrisFlowRef.current = null;
+    setQrisFlow(null);
+    setQrisPin('');
     setSellFlowOpen(false);
     setWithdrawalFlowOpen(false);
     setBuyFlowOpen(false);
@@ -458,6 +1098,281 @@ export function CryptoPaymentPage() {
             {busy ? 'Memproses...' : 'Masuk'}
           </button>
         </form>
+      ) : qrisFlow?.stage === 'RESOLVED' ? (
+        <form
+          className="crypto-pay-card crypto-pay-confirmation"
+          onSubmit={(event) => {
+            event.preventDefault();
+            handleStartQrisSell();
+          }}
+        >
+          <div className="crypto-pay-card-heading">
+            <span className="crypto-pay-step">QRIS</span>
+            <h2>Periksa tagihan</h2>
+          </div>
+          <dl>
+            <div>
+              <dt>Penerima</dt>
+              <dd>
+                {qrisFlow.resolution.paymentIntent.payee.displayName} (@
+                {qrisFlow.resolution.paymentIntent.payee.username})
+              </dd>
+            </div>
+            <div>
+              <dt>Berlaku sampai</dt>
+              <dd>
+                {new Date(
+                  qrisFlow.resolution.paymentIntent.expiresAt
+                ).toLocaleString('id-ID')}
+              </dd>
+            </div>
+          </dl>
+          {qrisFlow.resolution.paymentIntent.amount === null ? (
+            <>
+              <label htmlFor="qris-amount">Nominal (Rp)</label>
+              <input
+                id="qris-amount"
+                inputMode="numeric"
+                required
+                value={qrisFlow.amountInput}
+                onChange={(event) =>
+                  handleQrisAmountChange(
+                    event.target.value.replace(/\D/g, '')
+                  )
+                }
+              />
+            </>
+          ) : (
+            <div className="crypto-pay-fixed-amount">
+              <span>Nominal QR</span>
+              <strong>
+                {formatIdr(qrisFlow.resolution.paymentIntent.amount)}
+              </strong>
+            </div>
+          )}
+          <div className="crypto-pay-fixed-amount">
+            <span>Kurs konservatif QRIS</span>
+            <strong>
+              1 USDC = ~ Rp{' '}
+              {getQrisConservativeRate(
+                qrisFlow.rateSnapshot
+              )?.toLocaleString('id-ID') ?? '—'}
+            </strong>
+          </div>
+          <p className="crypto-pay-note">
+            Kurs ini memasukkan buffer 1% untuk memperkirakan hasil bersih sell.
+            Sisa saldo akan tetap berada di akun XoPay setelah pembayaran.
+          </p>
+          <button
+            type="submit"
+            className="crypto-pay-primary"
+            disabled={
+              busy ||
+              qrisFlow.paymentAmount === null ||
+              Date.now() >=
+                Date.parse(qrisFlow.resolution.paymentIntent.expiresAt)
+            }
+          >
+            Lanjut ke Jual USDC
+          </button>
+          <button
+            type="button"
+            className="crypto-pay-secondary"
+            onClick={clearQrisFlow}
+            disabled={busy}
+          >
+            Batalkan
+          </button>
+        </form>
+      ) : qrisFlow?.stage === 'SELL' ? (
+        <ConversionSellForm
+          key={qrisFlow.sellIdempotencyKey}
+          onBack={() => {
+            updateQrisFlow((current) => ({ ...current, stage: 'RESOLVED' }));
+          }}
+          onSessionExpired={handleSellSessionExpired}
+          qris={{
+            paymentAmount: qrisFlow.paymentAmount ?? 0,
+            alreadySoldIdr: qrisFlow.netProceedsIdr,
+            rateSnapshot: qrisFlow.rateSnapshot,
+            snapshotAt: qrisFlow.rateSnapshotAt,
+            initialAmount: qrisFlow.sellAmount,
+            idempotencyKey: qrisFlow.sellIdempotencyKey,
+            submitted: qrisFlow.sellSubmitted,
+            onAmountChange: (amount) =>
+              updateQrisFlow((current) => ({
+                ...current,
+                sellAmount: amount
+              })),
+            onSubmitStarted: handleQrisSellSubmitStarted,
+            onSettled: handleQrisSellSettled,
+            canGoBack:
+              !qrisFlow.sellSubmitted && qrisFlow.netProceedsIdr === 0
+          } satisfies QrisSellOptions}
+        />
+      ) : qrisFlow?.stage === 'WITHDRAWAL' ? (
+        <PspWithdrawalForm
+          key={qrisFlow.withdrawalIdempotencyKey}
+          onBack={() => undefined}
+          onSessionExpired={handleSellSessionExpired}
+          qris={{
+            amount: qrisFlow.netProceedsIdr,
+            idempotencyKey: qrisFlow.withdrawalIdempotencyKey,
+            submitted: qrisFlow.withdrawalSubmitted,
+            canGoBack: false,
+            onSubmitStarted: handleQrisWithdrawalSubmitStarted,
+            onCompleted: handleQrisWithdrawalCompleted
+          } satisfies QrisWithdrawalOptions}
+        />
+      ) : qrisFlow?.stage === 'PAYMENT' ? (
+        <form
+          className="crypto-pay-card crypto-pay-confirmation"
+          onSubmit={(event) => void handleQrisPayment(event)}
+        >
+          <div className="crypto-pay-card-heading">
+            <span className="crypto-pay-step">QRIS / PEMBAYARAN</span>
+            <h2>Konfirmasi pembayaran</h2>
+          </div>
+          <dl>
+            <div>
+              <dt>Penerima</dt>
+              <dd>
+                {qrisFlow.resolution.paymentIntent.payee.displayName} (@
+                {qrisFlow.resolution.paymentIntent.payee.username})
+              </dd>
+            </div>
+            <div>
+              <dt>Nominal</dt>
+              <dd>{formatIdr(qrisFlow.paymentAmount ?? 0)}</dd>
+            </div>
+            <div>
+              <dt>Berlaku sampai</dt>
+              <dd>
+                {new Date(
+                  qrisFlow.resolution.paymentIntent.expiresAt
+                ).toLocaleString('id-ID')}
+              </dd>
+            </div>
+          </dl>
+          {Date.now() >=
+          Date.parse(qrisFlow.resolution.paymentIntent.expiresAt) ? (
+            <p className="crypto-pay-note" role="status">
+              QR telah kedaluwarsa. Periksa status pembayaran; dana hasil
+              withdrawal yang belum digunakan tetap berada di saldo XoPay.
+            </p>
+          ) : (
+            <>
+              <label htmlFor="qris-pin">PIN transaksi</label>
+              <input
+                id="qris-pin"
+                type="password"
+                inputMode="numeric"
+                autoComplete="current-password"
+                maxLength={8}
+                required
+                value={qrisPin}
+                onChange={(event) =>
+                  setQrisPin(
+                    event.target.value.replace(/\D/g, '').slice(0, 8)
+                  )
+                }
+              />
+              <p className="crypto-pay-note">
+                PIN dikirim langsung ke API XoPay. Pembayaran menggunakan
+                reference tetap agar percobaan ulang tidak menggandakan debit.
+              </p>
+              <button
+                type="submit"
+                className="crypto-pay-primary"
+                disabled={busy || qrisCheckingPayment}
+              >
+                {busy ? 'Memproses...' : 'Bayar QRIS'}
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="crypto-pay-secondary"
+            onClick={() =>
+              void checkQrisPaymentStatus(
+                qrisFlow.paymentReference,
+                true
+              )
+            }
+            disabled={qrisCheckingPayment || busy}
+          >
+            {qrisCheckingPayment ? 'Memeriksa status...' : 'Periksa status pembayaran'}
+          </button>
+          {!qrisFlow.paymentSubmitted &&
+          Date.now() >=
+            Date.parse(qrisFlow.resolution.paymentIntent.expiresAt) ? (
+            <button
+              type="button"
+              className="crypto-pay-secondary"
+              onClick={clearQrisFlow}
+            >
+              Akhiri QRIS
+            </button>
+          ) : null}
+        </form>
+      ) : qrisFlow?.stage === 'EXPIRED' ? (
+        <div className="crypto-pay-card crypto-pay-confirmation">
+          <div className="crypto-pay-card-heading">
+            <span className="crypto-pay-step">QRIS</span>
+            <h2>QR telah kedaluwarsa</h2>
+          </div>
+          <p className="crypto-pay-note">
+            {qrisFlow.netProceedsIdr > 0
+              ? `Dana hasil sell telah ditarik ke saldo XoPay. Sisa setelah pembayaran akan tetap berada di sana.`
+              : 'Belum ada transaksi sell atau withdrawal untuk flow ini.'}
+          </p>
+          {qrisFlow.paymentSubmitted ? (
+            <button
+              type="button"
+              className="crypto-pay-primary"
+              onClick={() =>
+                void checkQrisPaymentStatus(
+                  qrisFlow.paymentReference,
+                  true
+                )
+              }
+              disabled={qrisCheckingPayment}
+            >
+              {qrisCheckingPayment ? 'Memeriksa status...' : 'Periksa status pembayaran'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="crypto-pay-primary"
+              onClick={clearQrisFlow}
+            >
+              Selesai
+            </button>
+          )}
+        </div>
+      ) : qrisCameraOpen ? (
+        <div className="crypto-pay-card crypto-pay-scan-card">
+          <XopayQrScanner
+            enabled={!busy}
+            onDetected={(scannedQr) => void handleQrisQrDetected(scannedQr)}
+            onError={(message) => {
+              setQrisCameraOpen(false);
+              setError(message);
+            }}
+          />
+          <p className="crypto-pay-note">
+            Posisikan QRIS di dalam bingkai. Pemindaian dilakukan langsung oleh
+            kamera perangkat.
+          </p>
+          <button
+            type="button"
+            className="crypto-pay-secondary"
+            onClick={() => setQrisCameraOpen(false)}
+            disabled={busy}
+          >
+            Batal
+          </button>
+        </div>
       ) : sellFlowOpen ? (
         <ConversionSellForm
           onBack={() => setSellFlowOpen(false)}
@@ -641,11 +1556,38 @@ export function CryptoPaymentPage() {
             {formatIdr(wallet.balance)}
           </strong>
           <p className="crypto-pay-note">
-            Pindai QR tagihan XoPay untuk melanjutkan pembayaran.
+            Pilih QRIS untuk membayar tagihan QRIS dengan USDC, atau Scan &amp;
+            Bayar untuk pembayaran menggunakan saldo XoPay.
           </p>
           <button
             type="button"
             className="crypto-pay-primary"
+            disabled={busy}
+            onClick={() => {
+              setError('');
+              setQrisCameraOpen(true);
+            }}
+          >
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M4 8V5a1 1 0 0 1 1-1h3m8 0h3a1 1 0 0 1 1 1v3m0 8v3a1 1 0 0 1-1 1h-3m-8 0H5a1 1 0 0 1-1-1v-3"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+              />
+              <path
+                d="M8 8h3v3H8zm5 5h3v3h-3zm0-5h1m-6 8H8"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span>QRIS</span>
+          </button>
+          <button
+            type="button"
+            className="crypto-pay-primary"
+            disabled={busy}
             onClick={() => {
               setError('');
               setCameraOpen(true);

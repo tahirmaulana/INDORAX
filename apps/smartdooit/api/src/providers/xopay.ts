@@ -4,9 +4,23 @@ export interface PaymentProviderConnector {
   login(username: string, password: string): Promise<Response | null>;
   getWallet(providerToken: string): Promise<Response | null>;
   resolveQr(providerToken: string, qr: string): Promise<Response | null>;
+  resolveQrisQr(providerToken: string, qr: string): Promise<Response | null>;
   pay(
     providerToken: string,
     payment: { qr: string; pin: string; amount?: number }
+  ): Promise<Response | null>;
+  payQris(
+    providerToken: string,
+    payment: {
+      qr: string;
+      pin: string;
+      amount?: number;
+      paymentReference: string;
+    }
+  ): Promise<Response | null>;
+  getQrisPayment(
+    providerToken: string,
+    paymentReference: string
   ): Promise<Response | null>;
 }
 
@@ -55,10 +69,31 @@ export function createXopayConnector(
         providerToken
       );
     },
+    resolveQrisQr(providerToken, qr) {
+      return request(
+        '/psp/cryptopay/qris/resolve',
+        { method: 'POST', body: JSON.stringify({ qr }) },
+        providerToken
+      );
+    },
     pay(providerToken, payment) {
       return request(
         '/payments',
         { method: 'POST', body: JSON.stringify(payment) },
+        providerToken
+      );
+    },
+    payQris(providerToken, payment) {
+      return request(
+        '/psp/cryptopay/qris/payments',
+        { method: 'POST', body: JSON.stringify(payment) },
+        providerToken
+      );
+    },
+    getQrisPayment(providerToken, paymentReference) {
+      return request(
+        `/psp/cryptopay/qris/payments/${encodeURIComponent(paymentReference)}`,
+        { method: 'GET' },
         providerToken
       );
     }

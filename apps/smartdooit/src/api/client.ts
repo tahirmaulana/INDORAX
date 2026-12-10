@@ -94,6 +94,7 @@ export interface CryptoPayPaymentResolution {
 
 export interface CryptoPayPaymentResult {
   ok: true;
+  paymentReference?: string;
   transaction: {
     id: string;
     amount: number;
@@ -102,6 +103,14 @@ export interface CryptoPayPaymentResult {
   };
   payer: CryptoPayWallet;
   payee: CryptoPayWallet;
+}
+
+export interface CryptoPayQrisPaymentStatus {
+  paymentReference: string;
+  status: 'COMPLETED' | 'NOT_FOUND';
+  transaction?: CryptoPayPaymentResult['transaction'];
+  payer?: CryptoPayWallet;
+  payee?: CryptoPayWallet;
 }
 
 interface ApiResponseError {
@@ -518,6 +527,17 @@ export const cryptoPayApi = {
     );
   },
 
+  resolveQrisQr(qr: string): Promise<CryptoPayPaymentResolution> {
+    return request(
+      '/dasp/cryptopay/qris/resolve',
+      {
+        method: 'POST',
+        body: JSON.stringify({ qr })
+      },
+      getToken() ?? undefined
+    );
+  },
+
   pay(
     qr: string,
     pin: string,
@@ -531,6 +551,37 @@ export const cryptoPayApi = {
           amount === undefined ? { qr, pin } : { qr, amount, pin }
         )
       },
+      getToken() ?? undefined
+    );
+  },
+
+  payQris(
+    qr: string,
+    pin: string,
+    paymentReference: string,
+    amount?: number
+  ): Promise<CryptoPayPaymentResult> {
+    return request(
+      '/dasp/cryptopay/qris/payments',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          qr,
+          pin,
+          paymentReference,
+          ...(amount === undefined ? {} : { amount })
+        })
+      },
+      getToken() ?? undefined
+    );
+  },
+
+  getQrisPaymentStatus(
+    paymentReference: string
+  ): Promise<CryptoPayQrisPaymentStatus> {
+    return request(
+      `/dasp/cryptopay/qris/payments/${encodeURIComponent(paymentReference)}`,
+      {},
       getToken() ?? undefined
     );
   },

@@ -136,6 +136,78 @@ test('payment forwards amount and PIN only to the XoPay provider', async () => {
   });
 });
 
+test('QRIS routes proxy resolve, payment, and recovery to the isolated XoPay paths', async () => {
+  const upstreamToken = providerToken();
+  const requests: Array<{ url: string; method: string; body: unknown }> = [];
+  const connector = createXopayConnector(config, async (input, init) => {
+    requests.push({
+      url: String(input),
+      method: init?.method ?? 'GET',
+      body: init?.body ? JSON.parse(String(init.body)) : undefined
+    });
+    return Response.json({ status: 'COMPLETED' });
+  });
+  const app = createApp(config, connector);
+  const session = createSessionToken(upstreamToken, encryptionKey);
+  const headers = {
+    Authorization: `Bearer ${session}`,
+    'Content-Type': 'application/json'
+  };
+  const paymentReference = '123e4567-e89b-42d3-a456-426614174000';
+
+  const resolveResponse = await app.request(
+    '/api/dasp/cryptopay/qris/resolve',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ qr: 'signed-qris-payload' })
+    }
+  );
+  const paymentResponse = await app.request(
+    '/api/dasp/cryptopay/qris/payments',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        qr: 'signed-qris-payload',
+        amount: 25_000,
+        pin: '87654321',
+        paymentReference
+      })
+    }
+  );
+  const statusResponse = await app.request(
+    `/api/dasp/cryptopay/qris/payments/${paymentReference}`,
+    { headers: { Authorization: `Bearer ${session}` } }
+  );
+
+  assert.equal(resolveResponse.status, 200);
+  assert.equal(paymentResponse.status, 200);
+  assert.equal(statusResponse.status, 200);
+  assert.deepEqual(requests, [
+    {
+      url: 'https://xopay.example/api/psp/cryptopay/qris/resolve',
+      method: 'POST',
+      body: { qr: 'signed-qris-payload' }
+    },
+    {
+      url: 'https://xopay.example/api/psp/cryptopay/qris/payments',
+      method: 'POST',
+      body: {
+        qr: 'signed-qris-payload',
+        amount: 25_000,
+        pin: '87654321',
+        paymentReference
+      }
+    },
+    {
+      url: `https://xopay.example/api/psp/cryptopay/qris/payments/${paymentReference}`,
+      method: 'GET',
+      body: undefined
+    }
+  ]);
+});
+
 test('requires a valid SmartDooit session before forwarding protected calls', async () => {
   let requestCount = 0;
   const connector = createXopayConnector(config, async () => {
@@ -334,6 +406,21 @@ for (const [path, method, body] of [
   ['/api/psp/deposits/deposit-1', 'GET', undefined],
   ['/api/psp/withdrawals/pending', 'GET', undefined],
   ['/api/psp/withdrawals/withdrawal-1', 'GET', undefined],
+  ['/api/dasp/cryptopay/qris/resolve', 'POST', { qr: 'signed' }],
+  [
+    '/api/dasp/cryptopay/qris/payments',
+    'POST',
+    {
+      qr: 'signed',
+      pin: '12345678',
+      paymentReference: '123e4567-e89b-42d3-a456-426614174000'
+    }
+  ],
+  [
+    '/api/dasp/cryptopay/qris/payments/123e4567-e89b-42d3-a456-426614174000',
+    'GET',
+    undefined
+  ],
   ['/api/conversions/conversion-1', 'GET', undefined],
   ['/api/wallet/onchain', 'GET', undefined],
   ['/api/account/synchronize', 'POST', { walletAddress: '0xabc' }],

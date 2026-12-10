@@ -1,5 +1,5 @@
 import { getAuthToken, useDynamicContext } from '@dynamic-labs/sdk-react-core';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { encodeFunctionData, type Address } from 'viem';
 import {
   CryptoPayApiError,
@@ -8,6 +8,10 @@ import {
   type CryptoPayConversionRecord,
   type CryptoPayOnchainBalances
 } from '../api/client';
+import {
+  estimateNetIdrAtRate,
+  getQrisConservativeRate
+} from './qrisFlow';
 
 const transferAbi = [
   {
@@ -30,6 +34,20 @@ interface PendingSell {
   conversionId?: string;
   expectedUsdcAmountAtomic?: string;
   sellIntentExpiresAt?: string;
+}
+
+export interface QrisSellOptions {
+  paymentAmount: number;
+  alreadySoldIdr: number;
+  rateSnapshot: number;
+  snapshotAt: string;
+  initialAmount: string;
+  idempotencyKey: string;
+  submitted: boolean;
+  onAmountChange: (amount: string) => void;
+  onSubmitStarted: () => void;
+  onSettled: (conversion: CryptoPayConversionRecord) => void;
+  canGoBack: boolean;
 }
 
 function parseUsdcAmount(value: string, decimals: number): bigint | null {
@@ -162,10 +180,12 @@ function statusLabel(status: CryptoPayConversionRecord['status']): string {
 
 export function ConversionSellForm({
   onBack,
-  onSessionExpired
+  onSessionExpired,
+  qris
 }: {
   onBack: () => void;
   onSessionExpired: () => void;
+  qris?: QrisSellOptions;
 }) {
   const { user, primaryWallet } = useDynamicContext();
   const walletAddress = primaryWallet?.address ?? '';
@@ -173,13 +193,15 @@ export function ConversionSellForm({
   const [config, setConfig] = useState<CryptoPayConversionConfig | null>(null);
   const [balances, setBalances] =
     useState<CryptoPayOnchainBalances | null>(null);
-  const [amount, setAmount] = useState('');
+  const [amount, setAmount] = useState(qris?.initialAmount ?? '');
   const [pendingSell, setPendingSell] = useState<PendingSell | null>(null);
   const [conversion, setConversion] =
     useState<CryptoPayConversionRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState('');
+  const notifiedConversionId = useRef<string | null>(null);
+  const shouldRecoverQrisSell = useRef(qris?.submitted ?? false);
 
   useEffect(() => {
     let cancelled = false;
@@ -215,12 +237,35 @@ export function ConversionSellForm({
           throw new Error('API mengembalikan saldo USDC yang tidak valid.');
         }
 
+        let pendingConversion = pendingConversions.find(
+          (item) => item.direction === 'USDC_TO_IDR'
+        );
+        if (
+          shouldRecoverQrisSell.current &&
+          qris &&
+          qris.initialAmount &&
+          qris.idempotencyKey
+        ) {
+          const expectedAmount = parseUsdcAmount(
+            qris.initialAmount,
+            loadedConfig.token.decimals
+          );
+          if (expectedAmount === null || expectedAmount <= 0n) {
+            throw new Error('Jumlah sell QRIS tersimpan tidak valid.');
+          }
+          shouldRecoverQrisSell.current = false;
+          pendingConversion = await cryptoPayApi.createSellIntent(
+            token,
+            expectedAmount.toString(),
+            qris.rateSnapshot,
+            qris.snapshotAt,
+            qris.idempotencyKey
+          );
+        }
+
         if (!cancelled) {
           setConfig(loadedConfig);
           setBalances(loadedBalances);
-          const pendingConversion = pendingConversions.find(
-            (item) => item.direction === 'USDC_TO_IDR'
-          );
           if (pendingConversion) {
             const atomicAmount =
               pendingConversion.expectedUsdcAmountAtomic ??
@@ -246,9 +291,19 @@ export function ConversionSellForm({
               sellIntentExpiresAt:
                 pendingConversion.sellIntentExpiresAt ?? undefined
             };
-            setPendingSell(operation);
-            if (operation.transactionHash) {
+            if (
+              pendingConversion.status === 'COMPLETED' ||
+              pendingConversion.status === 'FAILED'
+            ) {
               setConversion(pendingConversion);
+            } else {
+              setPendingSell(operation);
+            }
+            if (
+              operation.transactionHash &&
+              pendingConversion.status !== 'COMPLETED' &&
+              pendingConversion.status !== 'FAILED'
+            ) {
               void resumePendingOperation(token, operation);
             }
           }
@@ -294,6 +349,40 @@ export function ConversionSellForm({
     amountAtomic !== null && config !== null
       ? estimateNetIdr(amountAtomic, config)
       : null;
+  const qrisRemainingIdr = qris
+    ? Math.max(0, qris.paymentAmount - qris.alreadySoldIdr)
+    : 0;
+  const qrisRate = qris
+    ? getQrisConservativeRate(qris.rateSnapshot)
+    : null;
+  const qrisEstimatedNetIdr =
+    amountAtomic !== null &&
+    config !== null &&
+    qrisRate !== null
+      ? estimateNetIdrAtRate(
+          amountAtomic,
+          qrisRate,
+          config.conversion.sellTaxBps,
+          config.token.decimals
+        )
+      : null;
+  const qrisAmountInsufficient =
+    qris !== undefined &&
+    (qrisEstimatedNetIdr === null ||
+      qrisEstimatedNetIdr < BigInt(qrisRemainingIdr));
+
+  useEffect(() => {
+    if (
+      qris &&
+      conversion &&
+      (conversion.status === 'COMPLETED' ||
+        conversion.status === 'FAILED') &&
+      notifiedConversionId.current !== conversion.id
+    ) {
+      notifiedConversionId.current = conversion.id;
+      qris.onSettled(conversion);
+    }
+  }, [conversion, qris]);
 
   async function submitAndPoll(
     token: string,
@@ -511,12 +600,14 @@ export function ConversionSellForm({
         throw new Error('Saldo USDC tidak mencukupi.');
       }
 
+      qris?.onSubmitStarted();
       const sellIntent = await cryptoPayApi.createSellIntent(
         token,
         amountAtomic.toString(),
-        currentConfig.conversion.idrPerUsdc,
-        currentConfig.conversion.snapshotAt,
-        `cryptopay-sell:${window.crypto.randomUUID()}`
+        qris?.rateSnapshot ?? currentConfig.conversion.idrPerUsdc,
+        qris?.snapshotAt ?? currentConfig.conversion.snapshotAt,
+        qris?.idempotencyKey ??
+          `cryptopay-sell:${window.crypto.randomUUID()}`
       );
 
       const operation: PendingSell = {
@@ -657,6 +748,7 @@ export function ConversionSellForm({
               disabled={processing || Boolean(pendingSell)}
               onChange={(event) => {
                 setAmount(event.target.value);
+                qris?.onAmountChange(event.target.value);
                 setError('');
               }}
             />
@@ -681,8 +773,23 @@ export function ConversionSellForm({
             </div>
             {config ? (
               <p className="crypto-pay-note">
-                Kurs 1 USDC = {config.conversion.idrPerUsdc.toLocaleString('id-ID')}{' '}
-                IDR · pajak jual {config.conversion.sellTaxBps / 100}%
+                {qris && qrisRate !== null
+                  ? `Kurs konservatif QRIS 1 USDC ≈ Rp ${qrisRate.toLocaleString('id-ID')} · slippage 1% · pajak jual ${config.conversion.sellTaxBps / 100}%`
+                  : `Kurs 1 USDC = ${config.conversion.idrPerUsdc.toLocaleString('id-ID')} IDR · pajak jual ${config.conversion.sellTaxBps / 100}%`}
+              </p>
+            ) : null}
+            {qris ? (
+              <p
+                className={
+                  qrisAmountInsufficient
+                    ? 'crypto-pay-error'
+                    : 'crypto-pay-note'
+                }
+                role={qrisAmountInsufficient ? 'alert' : 'status'}
+              >
+                {qrisEstimatedNetIdr !== null
+                  ? `Estimasi net konservatif ${formatIdr(qrisEstimatedNetIdr)} dari kebutuhan ${formatIdr(BigInt(qrisRemainingIdr))}.`
+                  : `Nominal sell harus menutup sisa QR ${formatIdr(BigInt(qrisRemainingIdr))}.`}
               </p>
             ) : null}
             <button
@@ -701,6 +808,7 @@ export function ConversionSellForm({
                     amountAtomic <= 0n ||
                     amountExceedsBalance ||
                     estimatedNetIdr === null ||
+                    qrisAmountInsufficient ||
                     !config.conversion.treasuryWalletAddress
                   )
                 )
@@ -721,7 +829,10 @@ export function ConversionSellForm({
         type="button"
         className="crypto-pay-secondary"
         onClick={onBack}
-        disabled={processing && !pendingSell}
+        disabled={
+          (processing && !pendingSell) ||
+          (qris !== undefined && !qris.canGoBack)
+        }
       >
         {processing && pendingSell
           ? 'Kembali (transaksi tetap berjalan)'

@@ -1,5 +1,5 @@
 import { getAuthToken, useDynamicContext } from '@dynamic-labs/sdk-react-core';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   CryptoPayApiError,
   cryptoPayApi,
@@ -19,17 +19,30 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Terjadi kesalahan.';
 }
 
+export interface QrisWithdrawalOptions {
+  amount: number;
+  idempotencyKey: string;
+  submitted: boolean;
+  canGoBack: boolean;
+  onSubmitStarted: () => void;
+  onCompleted: (withdrawal: CryptoPayPspRecord) => void;
+}
+
 export function PspWithdrawalForm({
   onBack,
-  onSessionExpired
+  onSessionExpired,
+  qris
 }: {
   onBack: () => void;
   onSessionExpired: () => void;
+  qris?: QrisWithdrawalOptions;
 }) {
   const { user, primaryWallet } = useDynamicContext();
   const isAuthenticated = Boolean(user);
   const walletAddress = primaryWallet?.address ?? '';
-  const [amount, setAmount] = useState('');
+  const [amount, setAmount] = useState(
+    qris ? String(qris.amount) : ''
+  );
   const [pendingWithdrawals, setPendingWithdrawals] = useState<
     CryptoPayPspRecord[]
   >([]);
@@ -41,6 +54,8 @@ export function PspWithdrawalForm({
     useState(false);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState('');
+  const shouldRecoverQrisWithdrawal = useRef(qris?.submitted ?? false);
+  const notifiedWithdrawalId = useRef<string | null>(null);
 
   async function loadPendingWithdrawals(
     token: string
@@ -115,6 +130,81 @@ export function PspWithdrawalForm({
   ) ?? (withdrawal && isPspWithdrawalActive(withdrawal)
     ? withdrawal
     : null);
+
+  useEffect(() => {
+    if (
+      qris &&
+      withdrawal?.status === 'COMPLETED' &&
+      notifiedWithdrawalId.current !== withdrawal.id
+    ) {
+      notifiedWithdrawalId.current = withdrawal.id;
+      qris.onCompleted(withdrawal);
+    }
+  }, [qris, withdrawal]);
+
+  useEffect(() => {
+    if (
+      !qris ||
+      !shouldRecoverQrisWithdrawal.current ||
+      !pendingRecoveryComplete ||
+      processing
+    ) {
+      return;
+    }
+
+    shouldRecoverQrisWithdrawal.current = false;
+    const token = getAuthToken();
+    if (!token) {
+      setError('Sesi Dynamic tidak tersedia. Hubungkan wallet kembali.');
+      return;
+    }
+
+    let cancelled = false;
+    setProcessing(true);
+    setError('');
+    void cryptoPayApi
+      .submitPspWithdrawal(token, qris.amount, qris.idempotencyKey)
+      .then((result) => {
+        if (cancelled) {
+          return;
+        }
+        setWithdrawal(result);
+        if (isPspWithdrawalActive(result)) {
+          setPendingWithdrawals((current) => [
+            result,
+            ...current.filter((item) => item.id !== result.id)
+          ]);
+        }
+      })
+      .catch((recoveryError: unknown) => {
+        if (cancelled) {
+          return;
+        }
+        if (
+          recoveryError instanceof CryptoPayApiError &&
+          recoveryError.status === 401 &&
+          /xopay/i.test(recoveryError.message)
+        ) {
+          onSessionExpired();
+          return;
+        }
+        setError(getErrorMessage(recoveryError));
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setProcessing(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    onSessionExpired,
+    pendingRecoveryComplete,
+    processing,
+    qris
+  ]);
 
   useEffect(() => {
     if (!activeWithdrawal) {
@@ -235,8 +325,10 @@ export function PspWithdrawalForm({
       return;
     }
 
-    const requestKey = idempotencyKey ?? crypto.randomUUID();
+    const requestKey =
+      qris?.idempotencyKey ?? idempotencyKey ?? crypto.randomUUID();
     setIdempotencyKey(requestKey);
+    qris?.onSubmitStarted();
     setProcessing(true);
     setError('');
     try {
@@ -360,7 +452,11 @@ export function PspWithdrawalForm({
               autoComplete="off"
               required
               value={amount}
-              disabled={idempotencyKey !== null || processing}
+              disabled={
+                qris !== undefined ||
+                idempotencyKey !== null ||
+                processing
+              }
               onChange={(event) =>
                 setAmount(event.target.value.replace(/\D/g, ''))
               }
@@ -390,7 +486,9 @@ export function PspWithdrawalForm({
         type="button"
         className="crypto-pay-secondary"
         onClick={onBack}
-        disabled={processing}
+        disabled={
+          processing || (qris !== undefined && !qris.canGoBack)
+        }
       >
         Kembali
       </button>

@@ -533,6 +533,26 @@ export function createApp(
     );
   });
 
+  app.post('/api/dasp/cryptopay/qris/resolve', async (context) => {
+    const providerToken = getSessionProviderToken(
+      context.req.header('Authorization'),
+      config
+    );
+    if (!providerToken) {
+      return context.json({ error: 'Session expired. Log in again.' }, 401);
+    }
+
+    const body = await parseRequestBody(context.req.raw);
+    if (!body || typeof body.qr !== 'string' || !body.qr.trim()) {
+      return context.json({ error: 'A QR payload is required.' }, 400);
+    }
+
+    return proxyXopay(
+      context,
+      connector.resolveQrisQr(providerToken, body.qr)
+    );
+  });
+
   app.post('/api/payments', async (context) => {
     const providerToken = getSessionProviderToken(
       context.req.header('Authorization'),
@@ -569,6 +589,78 @@ export function createApp(
       })
     );
   });
+
+  app.post('/api/dasp/cryptopay/qris/payments', async (context) => {
+    const providerToken = getSessionProviderToken(
+      context.req.header('Authorization'),
+      config
+    );
+    if (!providerToken) {
+      return context.json({ error: 'Session expired. Log in again.' }, 401);
+    }
+
+    const body = await parseRequestBody(context.req.raw);
+    if (
+      !body ||
+      typeof body.qr !== 'string' ||
+      !body.qr.trim() ||
+      typeof body.pin !== 'string' ||
+      !/^\d{8}$/.test(body.pin) ||
+      typeof body.paymentReference !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        body.paymentReference
+      ) ||
+      (body.amount !== undefined &&
+        (typeof body.amount !== 'number' ||
+          !Number.isSafeInteger(body.amount) ||
+          body.amount <= 0))
+    ) {
+      return context.json(
+        { error: 'The QRIS payment request is invalid.' },
+        400
+      );
+    }
+
+    return proxyXopay(
+      context,
+      connector.payQris(providerToken, {
+        qr: body.qr,
+        pin: body.pin,
+        paymentReference: body.paymentReference,
+        ...(body.amount === undefined ? {} : { amount: body.amount })
+      })
+    );
+  });
+
+  app.get(
+    '/api/dasp/cryptopay/qris/payments/:paymentReference',
+    async (context) => {
+      const providerToken = getSessionProviderToken(
+        context.req.header('Authorization'),
+        config
+      );
+      if (!providerToken) {
+        return context.json({ error: 'Session expired. Log in again.' }, 401);
+      }
+
+      const paymentReference = context.req.param('paymentReference');
+      if (
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+          paymentReference
+        )
+      ) {
+        return context.json(
+          { error: 'The payment reference is invalid.' },
+          400
+        );
+      }
+
+      return proxyXopay(
+        context,
+        connector.getQrisPayment(providerToken, paymentReference)
+      );
+    }
+  );
 
   return app;
 }
