@@ -13,3 +13,6 @@ dist/
 # AI agent instructions (local only)
 AGENTS.md
 CLAUDE.md
+
+# Local development files
+smartdooit.md
