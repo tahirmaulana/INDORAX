@@ -173,7 +173,7 @@ export async function createDeposit(
       );
     }
 
-    if (!getXopayDepositConfig()) {
+    if (!getXopayDepositConfig(origin)) {
       throw new DepositError(
         503,
         'XoPay deposit integration is not configured'
@@ -498,7 +498,7 @@ async function processClaimedDeposit(
       depositId: deposit.id,
       email: deposit.customer_email,
       amount: deposit.amount
-    });
+    }, deposit.origin);
   } catch (error) {
     if (error instanceof XopayDepositError) {
       if (error.retryable) {
@@ -534,7 +534,11 @@ let processorTimer: NodeJS.Timeout | null = null;
 let processorRunning = false;
 
 async function processPendingDeposits(): Promise<void> {
-  if (processorRunning || !getXopayDepositConfig()) {
+  if (
+    processorRunning ||
+    (!getXopayDepositConfig('INDORAX') &&
+      !getXopayDepositConfig('CRYPTOPAY'))
+  ) {
     return;
   }
 

@@ -92,6 +92,8 @@ Atur nilai environment di `.env` sebelum memulai layanan:
 | `VITE_SMARTDOOIT_API_URL` | URL dasar API SmartDooit, termasuk `/api`; frontend membacanya saat build. |
 | `XOPAY_PUBLIC_WITHDRAWAL_URL` | URL publik HTTPS XoPay `POST /api/partner/withdrawals`; tidak boleh memakai localhost atau private hostname. |
 | `XOPAY_PUBLIC_DEPOSIT_URL` | URL publik HTTPS XoPay `POST /api/partner/deposits`; tidak boleh memakai localhost atau private hostname. |
+| `XOPAY_PUBLIC_DASP_WITHDRAWAL_URL` | URL publik HTTPS XoPay `POST /api/dasp/withdrawal` untuk origin CryptoPay; tidak boleh memakai localhost atau private hostname. |
+| `XOPAY_PUBLIC_DASP_DEPOSIT_URL` | URL publik HTTPS XoPay `POST /api/dasp/deposit` untuk origin CryptoPay; tidak boleh memakai localhost atau private hostname. |
 | `INDORAX_WITHDRAWAL_API_KEY` | Bearer key acak minimal 32 karakter; nilainya harus sama dengan konfigurasi XoPay dan hanya disimpan di backend. |
 
 API SmartDooit memiliki environment service tersendiri. Atur `XOPAY_API_BASE_URL`,

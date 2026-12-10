@@ -67,6 +67,87 @@ function setDepositConfiguration(): () => void {
   };
 }
 
+function setDaspConfiguration(): () => void {
+  const previousWithdrawalUrl =
+    process.env.XOPAY_PUBLIC_DASP_WITHDRAWAL_URL;
+  const previousDepositUrl =
+    process.env.XOPAY_PUBLIC_DASP_DEPOSIT_URL;
+  const previousKey = process.env.INDORAX_WITHDRAWAL_API_KEY;
+
+  process.env.XOPAY_PUBLIC_DASP_WITHDRAWAL_URL =
+    'https://xopay-tahir.up.railway.app/api/dasp/withdrawal';
+  process.env.XOPAY_PUBLIC_DASP_DEPOSIT_URL =
+    'https://xopay-tahir.up.railway.app/api/dasp/deposit';
+  process.env.INDORAX_WITHDRAWAL_API_KEY = testApiKey;
+
+  return () => {
+    if (previousWithdrawalUrl === undefined) {
+      delete process.env.XOPAY_PUBLIC_DASP_WITHDRAWAL_URL;
+    } else {
+      process.env.XOPAY_PUBLIC_DASP_WITHDRAWAL_URL = previousWithdrawalUrl;
+    }
+
+    if (previousDepositUrl === undefined) {
+      delete process.env.XOPAY_PUBLIC_DASP_DEPOSIT_URL;
+    } else {
+      process.env.XOPAY_PUBLIC_DASP_DEPOSIT_URL = previousDepositUrl;
+    }
+
+    if (previousKey === undefined) {
+      delete process.env.INDORAX_WITHDRAWAL_API_KEY;
+    } else {
+      process.env.INDORAX_WITHDRAWAL_API_KEY = previousKey;
+    }
+  };
+}
+
+test('routes CryptoPay withdrawals and deposits to the DASP endpoints', async () => {
+  const restoreConfiguration = setDaspConfiguration();
+  const originalFetch = globalThis.fetch;
+  const capturedUrls: string[] = [];
+
+  globalThis.fetch = async (input, init) => {
+    capturedUrls.push(String(input));
+    const body = JSON.parse(String(init?.body)) as {
+      withdrawalId?: string;
+      depositId?: string;
+      amount: string;
+    };
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        transfer: {
+          referenceKey: body.withdrawalId ?? body.depositId,
+          status: 'COMPLETED',
+          amount: body.amount
+        }
+      }),
+      { status: 201, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  try {
+    assert.ok(getXopayWithdrawalConfig('CRYPTOPAY'));
+    assert.ok(getXopayDepositConfig('CRYPTOPAY'));
+    await sendXopayWithdrawal(request, 'CRYPTOPAY');
+    await sendXopayDeposit(depositRequest, 'CRYPTOPAY');
+    assert.deepEqual(capturedUrls, [
+      'https://xopay-tahir.up.railway.app/api/dasp/withdrawal',
+      'https://xopay-tahir.up.railway.app/api/dasp/deposit'
+    ]);
+
+    process.env.XOPAY_PUBLIC_DASP_WITHDRAWAL_URL =
+      'https://xopay-tahir.up.railway.app/api/partner/withdrawals';
+    process.env.XOPAY_PUBLIC_DASP_DEPOSIT_URL =
+      'https://xopay-tahir.up.railway.app/api/partner/deposits';
+    assert.equal(getXopayWithdrawalConfig('CRYPTOPAY'), null);
+    assert.equal(getXopayDepositConfig('CRYPTOPAY'), null);
+  } finally {
+    globalThis.fetch = originalFetch;
+    restoreConfiguration();
+  }
+});
+
 test('sends deposit requests only to the configured public HTTPS partner endpoint', async () => {
   const restoreConfiguration = setDepositConfiguration();
   const originalFetch = globalThis.fetch;

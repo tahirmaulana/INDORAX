@@ -441,6 +441,35 @@ export const cryptoPayApi = {
     return result.withdrawal;
   },
 
+  async getPendingPspWithdrawals(
+    dynamicAccessToken: string
+  ): Promise<CryptoPayPspRecord[]> {
+    const result = await request<{
+      withdrawals: CryptoPayPspRecord[];
+    }>(
+      '/psp/withdrawals/pending',
+      { method: 'GET' },
+      dynamicAccessToken,
+      true
+    );
+    return result.withdrawals;
+  },
+
+  async getPspWithdrawalStatus(
+    dynamicAccessToken: string,
+    withdrawalId: string
+  ): Promise<CryptoPayPspRecord> {
+    const result = await request<{
+      withdrawal: CryptoPayPspRecord;
+    }>(
+      `/psp/withdrawals/${encodeURIComponent(withdrawalId)}`,
+      { method: 'GET' },
+      dynamicAccessToken,
+      true
+    );
+    return result.withdrawal;
+  },
+
   resolveQr(qr: string): Promise<CryptoPayPaymentResolution> {
     return request(
       '/qr/resolve',

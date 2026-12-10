@@ -366,6 +366,41 @@ export function createApp(
     )
   );
 
+  app.get('/api/psp/withdrawals/pending', async (context) => {
+    const access = getCryptoPayAccess(context, config);
+    if ('response' in access) {
+      return access.response;
+    }
+
+    return proxyIndorax(
+      context,
+      indoraxConnector.request('/api/withdrawals/pending', {
+        method: 'GET',
+        headers: createIndoraxHeaders(access.token, config, true)
+      })
+    );
+  });
+
+  app.get('/api/psp/withdrawals/:withdrawalId', async (context) => {
+    const access = getCryptoPayAccess(context, config);
+    if ('response' in access) {
+      return access.response;
+    }
+
+    return proxyIndorax(
+      context,
+      indoraxConnector.request(
+        `/api/withdrawals/${encodeURIComponent(
+          context.req.param('withdrawalId')
+        )}`,
+        {
+          method: 'GET',
+          headers: createIndoraxHeaders(access.token, config, true)
+        }
+      )
+    );
+  });
+
   app.post('/api/auth/login', async (context) => {
     const body = await parseRequestBody(context.req.raw);
     if (

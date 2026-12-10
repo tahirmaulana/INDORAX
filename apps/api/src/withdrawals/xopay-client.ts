@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import type { TransactionOrigin } from '../database/transaction-origin.js';
 
 export interface XopayWithdrawalRequest {
   withdrawalId: string;
@@ -85,19 +86,31 @@ function getXopayPartnerConfig(
   }
 }
 
-export function getXopayWithdrawalConfig():
+export function getXopayWithdrawalConfig(
+  origin: TransactionOrigin = 'INDORAX'
+):
   | XopayPartnerConfig
   | null {
+  const isCryptoPay = origin === 'CRYPTOPAY';
   return getXopayPartnerConfig(
-    process.env.XOPAY_PUBLIC_WITHDRAWAL_URL,
-    '/api/partner/withdrawals'
+    isCryptoPay
+      ? process.env.XOPAY_PUBLIC_DASP_WITHDRAWAL_URL
+      : process.env.XOPAY_PUBLIC_WITHDRAWAL_URL,
+    isCryptoPay
+      ? '/api/dasp/withdrawal'
+      : '/api/partner/withdrawals'
   );
 }
 
-export function getXopayDepositConfig(): XopayPartnerConfig | null {
+export function getXopayDepositConfig(
+  origin: TransactionOrigin = 'INDORAX'
+): XopayPartnerConfig | null {
+  const isCryptoPay = origin === 'CRYPTOPAY';
   return getXopayPartnerConfig(
-    process.env.XOPAY_PUBLIC_DEPOSIT_URL,
-    '/api/partner/deposits'
+    isCryptoPay
+      ? process.env.XOPAY_PUBLIC_DASP_DEPOSIT_URL
+      : process.env.XOPAY_PUBLIC_DEPOSIT_URL,
+    isCryptoPay ? '/api/dasp/deposit' : '/api/partner/deposits'
   );
 }
 
@@ -167,10 +180,11 @@ async function sendXopayPartnerTransfer(
 }
 
 export async function sendXopayWithdrawal(
-  request: XopayWithdrawalRequest
+  request: XopayWithdrawalRequest,
+  origin: TransactionOrigin = 'INDORAX'
 ): Promise<void> {
   await sendXopayPartnerTransfer(
-    getXopayWithdrawalConfig(),
+    getXopayWithdrawalConfig(origin),
     request,
     request.withdrawalId,
     (code, retryable) => new XopayWithdrawalError(code, retryable)
@@ -178,10 +192,11 @@ export async function sendXopayWithdrawal(
 }
 
 export async function sendXopayDeposit(
-  request: XopayDepositRequest
+  request: XopayDepositRequest,
+  origin: TransactionOrigin = 'INDORAX'
 ): Promise<void> {
   await sendXopayPartnerTransfer(
-    getXopayDepositConfig(),
+    getXopayDepositConfig(origin),
     request,
     request.depositId,
     (code, retryable) => new XopayDepositError(code, retryable)

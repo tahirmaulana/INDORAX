@@ -205,7 +205,7 @@ export async function createWithdrawal(
       );
     }
 
-    if (!getXopayWithdrawalConfig()) {
+    if (!getXopayWithdrawalConfig(origin)) {
       throw new WithdrawalError(
         503,
         'XoPay withdrawal integration is not configured'
@@ -378,6 +378,27 @@ export async function listWithdrawals(
       LIMIT 50
     `,
     [dynamicUserId]
+  );
+
+  return result.rows.map(mapWithdrawal);
+}
+
+export async function listPendingWithdrawals(
+  dynamicUserId: string,
+  origin: TransactionOrigin
+): Promise<ReturnType<typeof mapWithdrawal>[]> {
+  const result = await database.query<WithdrawalRow>(
+    `
+      SELECT withdrawal.*
+      FROM idr_withdrawals withdrawal
+      JOIN accounts account ON account.id = withdrawal.account_id
+      WHERE account.dynamic_user_id = $1
+        AND withdrawal.origin = $2
+        AND withdrawal.status IN ('PENDING', 'PROCESSING')
+      ORDER BY withdrawal.created_at ASC
+      LIMIT 50
+    `,
+    [dynamicUserId, origin]
   );
 
   return result.rows.map(mapWithdrawal);
@@ -637,7 +658,7 @@ async function processClaimedWithdrawal(
       withdrawalId: withdrawal.id,
       email: withdrawal.customer_email,
       amount: withdrawal.amount
-    });
+    }, withdrawal.origin);
   } catch (error) {
     if (error instanceof XopayWithdrawalError) {
       if (error.retryable) {
@@ -673,7 +694,11 @@ let processorTimer: NodeJS.Timeout | null = null;
 let processorRunning = false;
 
 async function processPendingWithdrawals(): Promise<void> {
-  if (processorRunning || !getXopayWithdrawalConfig()) {
+  if (
+    processorRunning ||
+    (!getXopayWithdrawalConfig('INDORAX') &&
+      !getXopayWithdrawalConfig('CRYPTOPAY'))
+  ) {
     return;
   }
 

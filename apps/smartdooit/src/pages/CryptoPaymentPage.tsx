@@ -18,6 +18,7 @@ import {
   cryptoPayApi
 } from '../api/client';
 import { ConversionSellForm } from './ConversionSellForm';
+import { PspWithdrawalForm } from './PspWithdrawalForm';
 
 function formatIdr(amount: number): string {
   return `Rp ${amount.toLocaleString('id-ID')}`;
@@ -170,6 +171,7 @@ export function CryptoPaymentPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sellFlowOpen, setSellFlowOpen] = useState(false);
+  const [withdrawalFlowOpen, setWithdrawalFlowOpen] = useState(false);
 
   useEffect(() => {
     let token: string | null;
@@ -319,6 +321,7 @@ export function CryptoPaymentPage() {
       cryptoPayApi.logout();
       setWallet(null);
       setSellFlowOpen(false);
+      setWithdrawalFlowOpen(false);
       resetPayment();
       setError('');
     } catch (logoutError) {
@@ -334,6 +337,7 @@ export function CryptoPaymentPage() {
     }
     setWallet(null);
     setSellFlowOpen(false);
+    setWithdrawalFlowOpen(false);
     setError('Sesi XoPay berakhir. Silakan masuk kembali.');
   }, []);
 
@@ -449,6 +453,11 @@ export function CryptoPaymentPage() {
       ) : sellFlowOpen ? (
         <ConversionSellForm
           onBack={() => setSellFlowOpen(false)}
+          onSessionExpired={handleSellSessionExpired}
+        />
+      ) : withdrawalFlowOpen ? (
+        <PspWithdrawalForm
+          onBack={() => setWithdrawalFlowOpen(false)}
           onSessionExpired={handleSellSessionExpired}
         />
       ) : receipt ? (
@@ -650,6 +659,17 @@ export function CryptoPaymentPage() {
             }}
           >
             Conversions Sell
+          </button>
+          <button
+            type="button"
+            className="crypto-pay-secondary"
+            disabled={busy}
+            onClick={() => {
+              setError('');
+              setWithdrawalFlowOpen(true);
+            }}
+          >
+            PSP Withdrawal
           </button>
           <span className="crypto-pay-home-hint">
             Hanya QR tagihan XoPay yang didukung

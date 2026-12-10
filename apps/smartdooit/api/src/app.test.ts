@@ -223,6 +223,51 @@ test('proxies pending CryptoPay conversions with the CryptoPay origin', async ()
 });
 
 for (const [smartDooitPath, indoraxPath] of [
+  ['/api/psp/withdrawals/pending', '/api/withdrawals/pending'],
+  [
+    '/api/psp/withdrawals/withdrawal-1',
+    '/api/withdrawals/withdrawal-1'
+  ]
+] as const) {
+  test(`${smartDooitPath} proxies a CryptoPay withdrawal read`, async () => {
+    let upstreamPath: string | null = null;
+    const upstreamRequest: { init?: RequestInit } = {};
+    const indoraxConnector = {
+      async request(path: string, init: RequestInit) {
+        upstreamPath = path;
+        upstreamRequest.init = init;
+        return Response.json({ withdrawals: [] });
+      }
+    };
+    const app = createApp(
+      config,
+      createXopayConnector(config, async () => Response.json({})),
+      indoraxConnector
+    );
+
+    const response = await app.request(smartDooitPath, {
+      headers: {
+        Authorization: 'Bearer dynamic-access-token',
+        'X-SmartDooit-Session': xopaySession
+      }
+    });
+    const headers = new Headers(upstreamRequest.init?.headers);
+
+    assert.equal(response.status, 200);
+    assert.equal(upstreamPath, indoraxPath);
+    assert.equal(upstreamRequest.init?.method, 'GET');
+    assert.equal(
+      headers.get('X-SmartDooit-Transaction-Origin'),
+      'CRYPTOPAY'
+    );
+    assert.equal(
+      headers.get('X-SmartDooit-Internal-Key'),
+      config.internalApiKey
+    );
+  });
+}
+
+for (const [smartDooitPath, indoraxPath] of [
   ['/api/conversions/buy', '/api/conversions/buy'],
   ['/api/conversions/sell', '/api/conversions/sell'],
   ['/api/conversions/sell/intents', '/api/conversions/sell/intents'],
@@ -283,6 +328,8 @@ for (const [path, method, body] of [
   ['/api/conversions/config', 'GET', undefined],
   ['/api/conversions', 'GET', undefined],
   ['/api/conversions/pending', 'GET', undefined],
+  ['/api/psp/withdrawals/pending', 'GET', undefined],
+  ['/api/psp/withdrawals/withdrawal-1', 'GET', undefined],
   ['/api/conversions/conversion-1', 'GET', undefined],
   ['/api/wallet/onchain', 'GET', undefined],
   ['/api/account/synchronize', 'POST', { walletAddress: '0xabc' }],

@@ -46,6 +46,7 @@ import {
   createWithdrawal,
   getWithdrawal,
   listWithdrawals,
+  listPendingWithdrawals,
   processWithdrawalById,
   startWithdrawalProcessor,
   stopWithdrawalProcessor,
@@ -917,6 +918,43 @@ app.get('/api/withdrawals', async (context) => {
   }
 });
 
+app.get('/api/withdrawals/pending', async (context) => {
+  let identity;
+
+  try {
+    identity = await verifyDynamicAccessToken(
+      context.req.header('Authorization')
+    );
+  } catch {
+    return context.json(
+      { error: 'Authentication required' },
+      401
+    );
+  }
+
+  const origin = resolveTransactionOrigin(context.req.raw.headers);
+  if (origin !== 'CRYPTOPAY') {
+    return context.json(
+      { error: 'CryptoPay transaction origin is required.' },
+      403
+    );
+  }
+
+  try {
+    const withdrawals = await listPendingWithdrawals(
+      identity.dynamicUserId,
+      origin
+    );
+    return context.json({ withdrawals });
+  } catch (error) {
+    console.error('[indoraxx-api] pending withdrawal recovery failed', error);
+    return context.json(
+      { error: 'Pending withdrawal status could not be read' },
+      500
+    );
+  }
+});
+
 app.get('/api/withdrawals/:withdrawalId', async (context) => {
   let identity;
 
@@ -929,6 +967,11 @@ app.get('/api/withdrawals/:withdrawalId', async (context) => {
       { error: 'Authentication required' },
       401
     );
+  }
+
+  const origin = resolveTransactionOrigin(context.req.raw.headers);
+  if (!origin) {
+    return context.json({ error: 'Invalid transaction origin.' }, 403);
   }
 
   const withdrawalId = context.req.param('withdrawalId');
@@ -948,6 +991,9 @@ app.get('/api/withdrawals/:withdrawalId', async (context) => {
     );
 
     if (!withdrawal) {
+      return context.json({ error: 'Withdrawal not found' }, 404);
+    }
+    if (origin === 'CRYPTOPAY' && withdrawal.origin !== 'CRYPTOPAY') {
       return context.json({ error: 'Withdrawal not found' }, 404);
     }
 
