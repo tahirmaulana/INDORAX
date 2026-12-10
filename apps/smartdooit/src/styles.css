@@ -243,59 +243,72 @@
 }
 
 .crypto-pay-home {
-  position: relative;
-  overflow: hidden;
-  justify-items: center;
-  padding-top: clamp(30px, 5vw, 46px);
-  padding-bottom: clamp(28px, 4vw, 38px);
-  text-align: center;
-  background:
-    radial-gradient(circle at 50% 0, rgba(28, 166, 207, 0.1), transparent 42%),
-    #fff;
+  width: min(100%, 590px);
+  padding: clamp(18px, 4vw, 30px);
 }
 
-.crypto-pay-balance-icon {
-  width: 54px;
-  height: 54px;
+.crypto-pay-home-options {
   display: grid;
-  place-items: center;
-  border: 1px solid #d6edf5;
-  border-radius: 17px;
-  color: #087fa9;
-  background: #eff9fc;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(12px, 3vw, 20px);
 }
 
-.crypto-pay-balance-icon svg {
-  width: 27px;
-  height: 27px;
-}
-
-.crypto-pay-home-label {
-  margin: 0 0 -12px;
-  color: #718291;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.crypto-pay-home-balance {
+.crypto-pay-home-option {
+  min-width: 0;
+  min-height: 176px;
+  padding: 22px 14px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 14px;
+  border: 1px solid #dce8ee;
+  border-radius: 18px;
   color: #183448;
-  font-size: clamp(30px, 5vw, 40px);
-  font-weight: 700;
-  letter-spacing: -0.04em;
-  line-height: 1.2;
+  background: linear-gradient(180deg, #fff, #f8fcfd);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: border-color 150ms ease, box-shadow 150ms ease,
+    transform 150ms ease, background 150ms ease;
 }
 
-.crypto-pay-home .crypto-pay-note {
-  max-width: 360px;
+.crypto-pay-home-option:not(:disabled):hover {
+  border-color: #1591bd;
+  background: #f3fbfe;
+  box-shadow: 0 10px 24px rgba(8, 126, 170, 0.12);
+  transform: translateY(-2px);
 }
 
-.crypto-pay-home .crypto-pay-primary {
-  width: min(100%, 340px);
+.crypto-pay-home-option:focus-visible {
+  outline: 3px solid rgba(21, 145, 189, 0.28);
+  outline-offset: 3px;
 }
 
-.crypto-pay-home-hint {
-  color: #8a9aa6;
+.crypto-pay-home-option:disabled {
+  cursor: not-allowed;
+}
+
+.crypto-pay-home-option-icon {
+  width: clamp(44px, 8vw, 58px);
+  height: clamp(44px, 8vw, 58px);
+  color: #087fa9;
+}
+
+.crypto-pay-home-option-disabled {
+  color: #8795a1;
+  background: #f8fafb;
+}
+
+.crypto-pay-home-option-disabled .crypto-pay-home-option-icon {
+  color: #9aa8b2;
+}
+
+.crypto-pay-home-option-status {
+  margin-top: -8px;
+  color: #8795a1;
   font-size: 11px;
+  font-weight: 500;
 }
 
 .crypto-pay-scan-card {

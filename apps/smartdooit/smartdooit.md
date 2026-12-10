@@ -22,6 +22,13 @@ SmartDooit memiliki halaman Crypto Pay, kontrak adapter, API service, dan connec
 
 Aplikasi web mengimpor halaman dan metadata rute dari paket `@indoraxx/smartdooit`. `apps/web/src/App.tsx` memasang path dan navigasi ke shell Indorax. API service dapat dijalankan dan di-deploy secara mandiri dari `apps/smartdooit/api`.
 
+## Tampilan beranda Crypto Pay
+
+- Kartu utama menampilkan dua kolom: `QRIS` di kiri dan `Debit Card` di kanan. Tile `QRIS` menjalankan flow terpadu yang sebelumnya bernama `Pay with QRIS`; hanya label menu yang berubah.
+- `Debit Card` ditampilkan sebagai tile nonaktif bertanda “Segera hadir”; belum ada route pembayaran yang dijalankan dari tile tersebut.
+- Flow QRIS bertahap sebelumnya kini disisihkan dengan nama `XoPay QRIS`, dinonaktifkan, dan tidak ditampilkan dari beranda.
+- Entry point `Scan & Bayar`, `Conversions Sell`, `PSP Withdrawal`, `Conversions Buy`, dan `PSP Deposit` disembunyikan dari beranda. Implementasi flow dan route terkait tetap dipertahankan; perubahan ini tidak menghapus atau mengubah endpoint.
+
 ## Rute browser dan SmartDooit API
 
 | Metode | Path | Fungsi |

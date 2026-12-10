@@ -1222,7 +1222,7 @@ export function CryptoPaymentPage() {
             <p className="crypto-pay-eyebrow">INDORAX / XOPAY</p>
             <h1>Crypto Pay</h1>
             <p className="crypto-pay-subtitle">
-              Bayar tagihan dengan saldo IDR XoPay.
+              Bayar semua dengan aset Kripto-mu!
             </p>
           </div>
         </header>
@@ -1248,7 +1248,7 @@ export function CryptoPaymentPage() {
           <p className="crypto-pay-eyebrow">INDORAX / XOPAY</p>
           <h1>Crypto Pay</h1>
           <p className="crypto-pay-subtitle">
-            Bayar tagihan dengan saldo IDR XoPay.
+            Bayar semua dengan aset Kripto-mu!
           </p>
         </div>
         {wallet ? (
@@ -2012,141 +2012,75 @@ export function CryptoPaymentPage() {
         </div>
       ) : (
         <div className="crypto-pay-card crypto-pay-home">
-          <div className="crypto-pay-balance-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none">
-              <path
-                d="M4 7.5A2.5 2.5 0 0 1 6.5 5H20v14H6.5A2.5 2.5 0 0 1 4 16.5v-9Z"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinejoin="round"
-              />
-              <path
-                d="M4 8h13M16 12h4"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-              />
-              <circle cx="16" cy="12" r="0.8" fill="currentColor" />
-            </svg>
+          <div className="crypto-pay-home-options">
+            <button
+              type="button"
+              className="crypto-pay-home-option"
+              disabled={busy}
+              onClick={() => {
+                setError('');
+                setQrisFlowMode('ONE_BUTTON');
+                setQrisCameraOpen(true);
+              }}
+            >
+              <svg
+                className="crypto-pay-home-option-icon"
+                viewBox="0 0 48 48"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M6 17V8a2 2 0 0 1 2-2h9m23 11V8a2 2 0 0 0-2-2h-9M6 31v9a2 2 0 0 0 2 2h9m23-11v9a2 2 0 0 1-2 2h-9"
+                  stroke="currentColor"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M15 15h8v8h-8zm10 10h8v8h-8zm2-10h4m-16 16h4m11-7h4"
+                  stroke="currentColor"
+                  strokeWidth="3"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span>QRIS</span>
+            </button>
+            <button
+              type="button"
+              className="crypto-pay-home-option crypto-pay-home-option-disabled"
+              disabled
+              aria-describedby="crypto-pay-debit-card-status"
+            >
+              <svg
+                className="crypto-pay-home-option-icon"
+                viewBox="0 0 48 48"
+                fill="none"
+                aria-hidden="true"
+              >
+                <rect
+                  x="5"
+                  y="10"
+                  width="38"
+                  height="28"
+                  rx="5"
+                  stroke="currentColor"
+                  strokeWidth="3"
+                />
+                <path
+                  d="M6 19h36M12 30h9m-9 4h5"
+                  stroke="currentColor"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span>Debit Card</span>
+              <span
+                id="crypto-pay-debit-card-status"
+                className="crypto-pay-home-option-status"
+              >
+                Segera hadir
+              </span>
+            </button>
           </div>
-          <p className="crypto-pay-home-label">Saldo XoPay</p>
-          <strong className="crypto-pay-home-balance">
-            {formatIdr(wallet.balance)}
-          </strong>
-          <p className="crypto-pay-note">
-            Pilih Pay with QRIS untuk proses terpadu atau QRIS untuk alur
-            bertahap dengan USDC. Scan &amp; Bayar menggunakan saldo XoPay.
-          </p>
-          <button
-            type="button"
-            className="crypto-pay-primary"
-            disabled={busy}
-            onClick={() => {
-              setError('');
-              setQrisFlowMode('ONE_BUTTON');
-              setQrisCameraOpen(true);
-            }}
-          >
-            <span>Pay with QRIS</span>
-          </button>
-          <button
-            type="button"
-            className="crypto-pay-primary"
-            disabled={busy}
-            onClick={() => {
-              setError('');
-              setQrisFlowMode('CLASSIC');
-              setQrisCameraOpen(true);
-            }}
-          >
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path
-                d="M4 8V5a1 1 0 0 1 1-1h3m8 0h3a1 1 0 0 1 1 1v3m0 8v3a1 1 0 0 1-1 1h-3m-8 0H5a1 1 0 0 1-1-1v-3"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-              />
-              <path
-                d="M8 8h3v3H8zm5 5h3v3h-3zm0-5h1m-6 8H8"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <span>QRIS</span>
-          </button>
-          <button
-            type="button"
-            className="crypto-pay-primary"
-            disabled={busy}
-            onClick={() => {
-              setError('');
-              setCameraOpen(true);
-            }}
-          >
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path
-                d="M4 8V5a1 1 0 0 1 1-1h3m8 0h3a1 1 0 0 1 1 1v3m0 8v3a1 1 0 0 1-1 1h-3m-8 0H5a1 1 0 0 1-1-1v-3"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-              />
-              <path
-                d="M8 8h3v3H8zm5 5h3v3h-3zm0-5h1m-6 8H8"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <span>Scan &amp; Bayar</span>
-          </button>
-          <button
-            type="button"
-            className="crypto-pay-secondary"
-            disabled={busy}
-            onClick={() => {
-              setError('');
-              setSellFlowOpen(true);
-            }}
-          >
-            Conversions Sell
-          </button>
-          <button
-            type="button"
-            className="crypto-pay-secondary"
-            disabled={busy}
-            onClick={() => {
-              setError('');
-              setWithdrawalFlowOpen(true);
-            }}
-          >
-            PSP Withdrawal
-          </button>
-          <button
-            type="button"
-            className="crypto-pay-secondary"
-            disabled={busy}
-            onClick={() => {
-              setError('');
-              setBuyFlowOpen(true);
-            }}
-          >
-            Conversions Buy
-          </button>
-          <button
-            type="button"
-            className="crypto-pay-secondary"
-            disabled={busy}
-            onClick={() => {
-              setError('');
-              setDepositFlowOpen(true);
-            }}
-          >
-            PSP Deposit
-          </button>
-          <span className="crypto-pay-home-hint">
-            Hanya QR tagihan XoPay yang didukung
-          </span>
         </div>
       )}
       {qrisReceipt ? (
